@@ -12,12 +12,12 @@ DeepSeek Harness（DSH）桌面端的工作台插件，提供任务清单、改�
 
 ## 安装
 
-目前尚未发布到 npm。到 [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) 下载 tgz，保存到本机后，在 DSH「插件」页选择「添加插件」，输入该文件的**绝对路径**，例如 `/absolute/path/miint-sunny-dsh-workbench-0.2.0.tgz`。
+目前尚未发布到 npm。到 [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) 下载 tgz，保存到本机后，在 DSH「插件」页选择「添加插件」，输入该文件的**绝对路径**，例如 `/absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz`。
 
 也可以完全退出 DSH 后，用 App 自带的 `dsh` 安装到指定 profile；以下示例使用 `desktop`：
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.0.tgz
+dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz
 ```
 
 以后发布到 npm 后，在同一入口输入 `@miint-sunny/dsh-workbench`，或执行：

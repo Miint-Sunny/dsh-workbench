@@ -166,7 +166,8 @@ test('组外等许可的那一段：少了、多了、写成 disabled、许可�
 })
 
 test('feat#217 工作台 0.2.0：套件 r12b 已装 0.1.0，插件同步只比版本号，同号不更新；README 的安装示例和迁移说明跟着改', () => {
-  assert.equal(full.version, '0.2.0')
+  // 套件 r12b 装的是 0.1.0；插件同步只比版本号，版本号要比它新才会更新过去。
+  assert.ok(full.version.localeCompare('0.1.0', undefined, { numeric: true }) > 0, full.version)
   for (const file of ['README.md', 'README.en.md']) {
     const versions = [...load(file).matchAll(/miint-sunny-dsh-workbench-(\d+\.\d+\.\d+)\.tgz/g)].map(match => match[1])
     assert.ok(versions.length >= 2, file)

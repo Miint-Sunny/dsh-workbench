@@ -1,6 +1,6 @@
 {
   "name": "@miint-sunny/dsh-workbench",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH 桌面端的工作台插件：改动审阅、任务清单和收尾框、系统通知、模型设置、会话标题等桌面端常用功能。一个组合包，每项功能一行，可单独开关；关闭某一行后，恢复被其替换的 DSH 自带界面。",
   "license": "MIT",
   "type": "module",

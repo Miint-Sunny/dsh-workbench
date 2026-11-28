@@ -248,3 +248,47 @@ test('files：写回失败不在工作目录里留 *.dwb-restore-* 文件', asyn
     await rm(work, { recursive: true, force: true })
   }
 })
+
+// ---- fix#253：抛错时带上已经写回、删掉的路径 ----
+
+test('fix#253 restoreFiles：写回之后核对时读文件出错，报错带上已经写回、删掉的路径', { skip: process.getuid?.() === 0 }, async t => {
+  const work = mkdtempSync(join(tmpdir(), 'dwb-files-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  const root = join(work, 'root')
+  const captures = join(work, 'captures')
+  await mkdir(root, { recursive: true })
+  await writeFile(join(root, 'a.txt'), 'a 原来\n')
+  await writeFile(join(root, 'locked.txt'), 'locked 原来\n')
+  const targets = new Map(Object.entries(await captureNow(root, captures, ['a.txt', 'locked.txt', 'new.txt'], 1024)))
+  // 记录里 locked.txt 的权限位只有写：写回之后读不回来，核对时 open 报 EACCES。
+  targets.set('locked.txt', { ...targets.get('locked.txt'), mode: 0o200 })
+  await writeFile(join(root, 'a.txt'), 'a 后来\n')
+  await writeFile(join(root, 'locked.txt'), 'locked 后来\n')
+  await writeFile(join(root, 'new.txt'), '检查点之后新建\n')
+  const error = await restoreFiles(root, captures, targets, 1024).then(() => assert.fail('核对时应该抛错'), caught => caught)
+  assert.equal(error.code, 'EACCES')
+  assert.deepEqual(error.changedPaths, ['a.txt', 'locked.txt', 'new.txt'])
+  assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'a 原来\n', '核对之前已经写回')
+  await assert.rejects(readFile(join(root, 'new.txt')), /ENOENT/)
+})
+
+test('fix#253 restoreFiles：自己算计划时就出错，一个文件都没写，报错带空的 changedPaths', { skip: process.getuid?.() === 0 }, async t => {
+  const work = mkdtempSync(join(tmpdir(), 'dwb-files-'))
+  const root = join(work, 'root')
+  t.after(async () => {
+    await chmod(join(root, 'a.txt'), 0o644)
+    await rm(work, { recursive: true, force: true })
+  })
+  const captures = join(work, 'captures')
+  await mkdir(root, { recursive: true })
+  await writeFile(join(root, 'a.txt'), 'a 原来\n')
+  const targets = new Map(Object.entries(await captureNow(root, captures, ['a.txt'], 1024)))
+  await writeFile(join(root, 'a.txt'), 'a 后来\n')
+  // 现在的 a.txt 读不了：算计划时 open 报 EACCES。
+  await chmod(join(root, 'a.txt'), 0o200)
+  const error = await restoreFiles(root, captures, targets, 1024).then(() => assert.fail('算计划时应该抛错'), caught => caught)
+  assert.equal(error.code, 'EACCES')
+  assert.deepEqual(error.changedPaths, [])
+  await chmod(join(root, 'a.txt'), 0o644)
+  assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'a 后来\n', '一个文件都没写')
+})

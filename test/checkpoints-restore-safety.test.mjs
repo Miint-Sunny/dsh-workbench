@@ -3,13 +3,17 @@
  * files 种类不跟着目录符号链接写到工作区外（unsafe-path）；超过 maxFileMB 的当前文件
  * 不改不删（oversized）；files 恢复用每条检查点自己的 root；撤销有过期判断（undo-stale）、
  * 撤销自己先存「撤销前」的点；恢复期间新轮次的工具等恢复结束、恢复开始后再查一次运行中；
- * 树里缺对象整个答 410 一个文件不碰、做到一半失败写明改了哪些；不清会话工作目录；
- * 预览和恢复用同一个计划、preview 给 counts。
+ * 树里缺对象整个答 410 一个文件不碰、做到一半失败写明改了哪些（fix#253：核对时出错、
+ * 记恢复后的状态时出错也写明，确实不知道时答 null）；写回没做完后再恢复按路径合成撤销点、直接撤销
+ * 也按路径合成，出错之后的改动撤销后还在，本会话有了新检查点后不再合成（fix#254）；现在被 git 忽略、
+ * 盘上还在的文件不覆盖、撤销时不算没撤回，盘上没有的照写回，子模块下面的不写（fix#255）；不清会话
+ * 工作目录；预览和恢复用同一个计划、preview 给 counts。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdtempSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, statSync } from 'node:fs'
 import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCheckpointsService } from '../lib/checkpoints.js'
@@ -20,8 +24,9 @@ const write = (path, text) => writeFile(path, text, 'utf8')
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
- * 搭一套服务场景：真 git 或普通目录当工作区、可注入的运行态表。
- * @param {{ cwd?: string, initGit?: boolean, maxFileMB?: number, waitSeconds?: number, slowMs?: number }} [options]
+ * 搭一套服务场景：真 git 或普通目录当工作区、可注入的运行态表。fault 每起一条子进程问一次，
+ * 答 { exitCode, stderr } 时这一条不真跑、直接按这个结果结束。
+ * @param {{ cwd?: string, initGit?: boolean, maxFileMB?: number, maxStoreMB?: number, waitSeconds?: number, slowMs?: number, fault?: (argv: string[]) => { exitCode: number, stderr: string } | undefined, clock?: () => number }} [options]
  * @returns 情景。
  */
 async function restoreScenario(options = {}) {
@@ -36,13 +41,19 @@ async function restoreScenario(options = {}) {
   const home = join(work, 'dsh-home')
   const dataRoot = join(home, 'dsh-workbench', 'checkpoints')
   writeCheckpointsConfig(join(home, 'dsh-workbench'), {
-    keepDays: 14, maxStoreMB: 2048, skipPresets: [], waitSeconds: options.waitSeconds ?? 5, maxFileMB: options.maxFileMB ?? 2,
+    keepDays: 14, maxStoreMB: options.maxStoreMB ?? 2048, skipPresets: [], waitSeconds: options.waitSeconds ?? 5, maxFileMB: options.maxFileMB ?? 2,
   })
   const base = createLocalSubprocess({ home: join(work, 'git-home') })
-  const subprocess = options.slowMs === undefined ? base : {
+  const subprocess = options.slowMs === undefined && options.fault === undefined ? base : {
     resolveExecutable: base.resolveExecutable,
     spawn(spec) {
+      const injected = options.fault?.(spec.argv)
+      if (injected !== undefined) {
+        const output = text => ({ readFrom: () => ({ text, lossy: false }) })
+        return { done: Promise.resolve({ exitCode: injected.exitCode }), collected: { stdout: output(''), stderr: output(injected.stderr) } }
+      }
       const handle = base.spawn(spec)
+      if (options.slowMs === undefined) return handle
       return {
         done: (async () => { await sleep(options.slowMs); return handle.done })(),
         collected: handle.collected,
@@ -57,6 +68,7 @@ async function restoreScenario(options = {}) {
     agents: { get: id => (running.has(id) ? { status: 'running' } : undefined) },
     dataRoot,
     configDir: join(home, 'dsh-workbench'),
+    clock: options.clock,
     logger: { warn: message => warnLog.push(message), info: () => {} },
   })
   return { work, cwd, home, dataRoot, service, running, warnLog }
@@ -582,4 +594,762 @@ test('TW-001 Git undo keeps skipped targets retryable without deleting ignored f
   await rm(path, { recursive: true })
   assert.equal((await scene.service.undo('s1')).status, 200)
   assert.equal(await readFile(path, 'utf8'), 'before restore\n')
+})
+
+// ---- fix#253：写回之后出错，回答照实写改了哪些 ----
+
+/**
+ * 注入的 git 失败：跑过 checkout-index 之后的 write-tree（快照）答失败；failCheckout 时 checkout-index 也答失败、
+ * 不真跑，之后逐个路径比内容的 hash-object 也答失败（不知道写了哪些）。
+ */
+function gitFault({ failCheckout = false } = {}) {
+  const state = { armed: true, checkedOut: false }
+  state.fault = argv => {
+    if (!state.armed) return undefined
+    if (argv.includes('checkout-index')) {
+      state.checkedOut = true
+      return failCheckout ? { exitCode: 1, stderr: 'error: injected checkout-index failure' } : undefined
+    }
+    if (state.checkedOut && argv.includes('write-tree')) return { exitCode: 128, stderr: 'fatal: injected write-tree failure' }
+    if (failCheckout && state.checkedOut && argv.includes('hash-object')) return { exitCode: 128, stderr: 'fatal: injected hash-object failure' }
+    return undefined
+  }
+  return state
+}
+
+test('fix#253 git 种类：恢复写完之后核对时快照出错，回答写明删掉和写回的全部路径，撤销点照常能用', async t => {
+  const injected = gitFault()
+  injected.armed = false
+  const scene = await restoreScenario({ fault: argv => injected.fault(argv) })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  await write(join(scene.cwd, 'later.txt'), '检查点之后新建\n')
+  injected.armed = true
+  const response = await scene.service.restore('s1', 1)
+  injected.armed = false
+  assert.equal(response.status, 500)
+  const body = await response.json()
+  assert.equal(body.operation, 'restore')
+  assert.deepEqual(body.changed, ['later.txt', 'app.js'])
+  assert.match(body.detail, /injected write-tree failure/)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v1\n')
+  assert.equal(await readFile(join(scene.cwd, 'later.txt'), 'utf8'), '检查点之后新建\n')
+})
+
+test('fix#253 git 种类：撤销时 checkout-index 失败、比不出写了哪些、再快照也出错——changed 为 null，撤销点留着、不记核对依据，排除后重试撤销', async t => {
+  const injected = gitFault({ failCheckout: true })
+  injected.armed = false
+  const scene = await restoreScenario({ fault: argv => injected.fault(argv) })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  const recordPath = join(scene.dataRoot, 's1', 'restore.json')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  const point = JSON.parse(await readFile(recordPath, 'utf8'))
+  injected.armed = true
+  const failed = await scene.service.undo('s1')
+  injected.armed = false
+  assert.equal(failed.status, 500)
+  const body = await failed.json()
+  assert.equal(body.operation, 'undo')
+  assert.equal(body.changed, null, '不知道 checkout-index 写了哪些')
+  assert.match(body.detail, /injected checkout-index failure/)
+  const kept = JSON.parse(await readFile(recordPath, 'utf8'))
+  assert.equal(kept.tree, point.tree, '撤销目标不变')
+  assert.equal(kept.afterTree, undefined, '现在的状态快照不出来，不记核对依据')
+  assert.equal((await scene.service.undo('s1')).status, 200)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v1\n')
+})
+
+test('fix#253 返工 git 种类：写回全部做完、只是记恢复后的状态时出错，答成功并带 afterIncomplete，撤销照常能做', async t => {
+  let sessionDir
+  // checkout-index 起来时写回之前的撤销点已经落盘：在 restore.json 的临时文件名上放一个目录，之后再写 restore.json 报 EISDIR。
+  const scene = await restoreScenario({
+    fault: argv => {
+      if (argv.includes('checkout-index')) mkdirSync(join(sessionDir, 'restore.json.tmp'))
+      return undefined
+    },
+  })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  sessionDir = join(scene.dataRoot, 's1')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  const response = await scene.service.restore('s1', 1)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { ok: true, restored: 1, skipped: [], afterIncomplete: true })
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v0\n')
+  await rm(join(sessionDir, 'restore.json.tmp'), { recursive: true })
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v1\n')
+})
+
+// ---- fix#254：恢复写回中途出错后再恢复，沿用第一次存的撤销点 ----
+
+test('fix#254 git 种类：恢复中途失败后重试，撤销点沿用第一次恢复之前的，撤销回到那时', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await write(join(scene.cwd, 'z.txt'), 'z1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  await write(join(scene.cwd, 'z.txt'), 'z2\n')
+  await write(join(scene.cwd, 'later.txt'), '检查点之后新建\n')
+  // locked 只读：checkout-index 写了 a.txt、z.txt，删不掉旧的 b.txt，恢复中途失败。
+  await chmod(locked, 0o555)
+  const failed = await (await scene.service.restore('s1', 1)).json()
+  assert.equal(failed.operation, 'restore')
+  assert.deepEqual(failed.changed, ['later.txt', 'a.txt', 'z.txt'])
+  await chmod(locked, 0o755)
+  // 重试：这时工作区是写了一半的样子，撤销点不能拿它顶掉恢复之前的状态。
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readFile(join(locked, 'b.txt'), 'utf8'), 'b1\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'a.txt'), 'utf8'), 'a2\n')
+  assert.equal(await readFile(join(locked, 'b.txt'), 'utf8'), 'b2\n')
+  assert.equal(await readFile(join(scene.cwd, 'z.txt'), 'utf8'), 'z2\n')
+  assert.equal(await readFile(join(scene.cwd, 'later.txt'), 'utf8'), '检查点之后新建\n')
+})
+
+test('fix#254 git 种类：恢复中途失败（真写了文件）之后又跑过一轮，没做完的标记失效，再恢复存现在的状态，撤销回到这次恢复之前', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await chmod(join(scene.cwd, 'locked'), 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  // 第一次恢复真写了 a.txt、z.txt，删了 later.txt，locked/b.txt 没写成。
+  await interruptedGitRestore(scene)
+  assert.equal(await readIn(scene, 'a.txt'), 'a1\n')
+  // 新的一轮改了 z.txt：本会话有了新检查点，第一次恢复的标记失效（第二轮第 7 条）。
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  await write(join(scene.cwd, 'z.txt'), 'z 第 2 轮写的\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b1\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z1\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  // 回到第二次恢复之前：第 2 轮的改动在，第一次恢复写过的保持那时的样子。
+  assert.equal(await readIn(scene, 'z.txt'), 'z 第 2 轮写的\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a1\n')
+  assert.equal(await readIn(scene, 'later.txt'), null)
+})
+
+test('fix#254 git 种类：上一次恢复做完了，再恢复另一轮照常存现在的状态，撤销回到这次恢复之前', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v2\n')
+  assert.equal((await (await scene.service.restore('s1', 2)).json()).ok, true)
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v1\n')
+})
+
+// ---- fix#254 返工：按路径合成撤销点，出错之后的改动撤销后还在 ----
+
+/**
+ * git 场景里做一次中途失败的恢复：第 1 轮检查点时 a.txt=a1、locked/b.txt=b1、z.txt=z1，之后改成
+ * a2、b2、z2，另建 later.txt。locked 只读时恢复第 1 轮：later.txt 删了，checkout-index 写了 a.txt、
+ * z.txt，删不掉旧的 b.txt，中途失败；之后放开 locked。
+ * @returns {Promise<string>} locked 目录。
+ */
+async function interruptedGitRestore(scene, sessionId = 's1') {
+  const locked = join(scene.cwd, 'locked')
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await write(join(scene.cwd, 'z.txt'), 'z1\n')
+  await startTurn(scene.service, sessionId, 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  await write(join(scene.cwd, 'z.txt'), 'z2\n')
+  await write(join(scene.cwd, 'later.txt'), 'later\n')
+  await chmod(locked, 0o555)
+  try {
+    const failed = await (await scene.service.restore(sessionId, 1)).json()
+    assert.equal(failed.operation, 'restore')
+  } finally {
+    await chmod(locked, 0o755)
+  }
+  return locked
+}
+
+/** 读工作区里的一个文件；不存在时答 null。 */
+const readIn = (scene, path) => readFile(join(scene.cwd, path), 'utf8').catch(() => null)
+
+test('fix#254 git 种类：恢复中途失败后手改、新建了文件（没开新的一轮），重试再撤销，这些改动都在（G1）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await write(join(scene.cwd, 'z.txt'), 'z 手改\n')
+  await write(join(scene.cwd, 'notes.txt'), '笔记\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'notes.txt'), null, '重试删掉了检查点之后才有的 notes.txt')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'notes.txt'), '笔记\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z 手改\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+})
+
+test('fix#254 git 种类：恢复中途失败后同一仓库的另一个会话跑了一轮、写了文件，重试再撤销，那个文件还在（G2）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await startTurn(scene.service, 's2', 1, scene.cwd)
+  await write(join(scene.cwd, 's2work.txt'), 's2 写的\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 's2work.txt'), null)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 's2work.txt'), 's2 写的\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+})
+
+test('fix#254 git 种类：检查点占用满、新的一轮没存检查点，那一轮写的文件在重试、撤销之后还在（G3）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({ maxStoreMB: 1 })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  // 1.5 MiB 随机内容进第 1 轮的快照：这个会话占用超过 1 MB，之后的轮次不再存检查点。
+  await writeFile(join(scene.cwd, 'big.bin'), randomBytes(1.5 * 1024 * 1024))
+  await interruptedGitRestore(scene)
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  assert.deepEqual((await (await scene.service.list('s1')).json()).entries.map(entry => entry.turn), [1], '第 2 轮没存检查点')
+  await write(join(scene.cwd, 'turn2.txt'), '第 2 轮写的\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'turn2.txt'), null)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'turn2.txt'), '第 2 轮写的\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+})
+
+test('fix#254 git 种类：恢复中途失败、比不出写了哪些、出错后的树也快照不出来时，按写回之前记下的动手之前和计划做完的树判断，出错之后的改动还在', { skip: process.getuid?.() === 0 }, async t => {
+  const fault = { armed: false, checkedOut: false }
+  const scene = await restoreScenario({
+    fault: argv => {
+      if (!fault.armed) return undefined
+      if (argv.includes('checkout-index')) fault.checkedOut = true
+      else if (fault.checkedOut && argv.includes('write-tree')) return { exitCode: 128, stderr: 'fatal: injected write-tree failure' }
+      else if (fault.checkedOut && argv.includes('hash-object')) return { exitCode: 128, stderr: 'fatal: injected hash-object failure' }
+      return undefined
+    },
+  })
+  t.after(async () => { await chmod(join(scene.cwd, 'locked'), 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  const locked = join(scene.cwd, 'locked')
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  await chmod(locked, 0o555)
+  fault.armed = true
+  const failed = await (await scene.service.restore('s1', 1)).json()
+  fault.armed = false
+  await chmod(locked, 0o755)
+  assert.equal(failed.changed, null, '不知道 checkout-index 写了哪些')
+  const point = JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8'))
+  assert.equal(point.interrupted, 'restore')
+  assert.equal(point.partialTree, undefined)
+  assert.equal(typeof point.startTree, 'string', '写回之前记下了动手之前的树')
+  assert.equal(typeof point.plannedTree, 'string', '写回之前记下了计划做完的树')
+  assert.equal(await readIn(scene, 'a.txt'), 'a1\n', 'checkout-index 其实写了 a.txt')
+  await write(join(scene.cwd, 'notes.txt'), '笔记\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'notes.txt'), '笔记\n')
+})
+
+test('fix#254 git 种类：撤销中途失败后改去恢复，再撤销回到第一次恢复之前（U1）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  // locked 只读时撤销：a.txt 撤回了 a2，locked/b.txt 还是恢复出来的 b1。
+  await chmod(locked, 0o555)
+  assert.equal((await scene.service.undo('s1')).status, 500)
+  await chmod(locked, 0o755)
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b1\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+})
+
+test('fix#254 git 种类：撤销点的树缺了对象（被清掉）时不沿用，照常存现在的状态，重试和撤销都能做', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  const point = JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8'))
+  await rm(join(scene.dataRoot, 's1', 'objects', point.tree.slice(0, 2), point.tree.slice(2)))
+  const retried = await scene.service.restore('s1', 1)
+  assert.equal(retried.status, 200)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  // 撤销回到重试之前（第一次恢复写了一半的样子），而不是失败。
+  assert.equal(await readIn(scene, 'a.txt'), 'a1\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'later.txt'), null)
+})
+
+test('fix#254 种类不同时不沿用：git 种类恢复中途失败后仓库没了，files 种类的恢复照常存现在的状态', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await rm(join(scene.cwd, '.git'), { recursive: true, force: true })
+  // 仓库没了：第 2 轮记 files 种类，文件工具新建 x.txt。
+  const exec = await startTurn(scene.service, 's1', 2, scene.cwd)
+  await toolWrites(scene.service, exec, join(scene.cwd, 'x.txt'), 'x\n')
+  const restored = await scene.service.restore('s1', 2)
+  assert.equal(restored.status, 200)
+  assert.equal(await readIn(scene, 'x.txt'), null)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'x.txt'), 'x\n')
+})
+
+// ---- fix#253 返工：撤销没做完时的撤销进度 ----
+
+test('fix#253 返工 git 种类：撤销没做完、撤销进度写不进撤销点时，回答带 undoPointError（不再只记日志）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  // restore.json 的临时文件名上放一个目录：撤销没做完时记撤销进度会报 EISDIR。
+  mkdirSync(join(scene.dataRoot, 's1', 'restore.json.tmp'))
+  await chmod(locked, 0o555)
+  const failed = await scene.service.undo('s1')
+  await chmod(locked, 0o755)
+  assert.equal(failed.status, 500)
+  const body = await failed.json()
+  assert.equal(body.operation, 'undo')
+  assert.match(body.undoPointError, /EISDIR/)
+})
+
+test('fix#253 返工 git 种类：撤销没做完时用写回那次快照当现状，不再快照第二次（第二次会失败也不丢核对依据）', { skip: process.getuid?.() === 0 }, async t => {
+  const fault = { armed: false, checkedOut: false, snapshots: 0 }
+  const scene = await restoreScenario({
+    fault: argv => {
+      if (!fault.armed) return undefined
+      if (argv.includes('checkout-index')) fault.checkedOut = true
+      else if (fault.checkedOut && argv.includes('write-tree')) {
+        fault.snapshots += 1
+        if (fault.snapshots > 1) return { exitCode: 128, stderr: 'fatal: injected second snapshot failure' }
+      }
+      return undefined
+    },
+  })
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  await chmod(locked, 0o555)
+  fault.armed = true
+  assert.equal((await scene.service.undo('s1')).status, 500)
+  fault.armed = false
+  await chmod(locked, 0o755)
+  const kept = JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8'))
+  assert.equal(kept.interrupted, 'undo')
+  assert.equal(typeof kept.afterTree, 'string', '用写回那次快照当现状')
+  assert.equal(fault.snapshots, 1, '没有再快照一次')
+  assert.equal((await scene.service.undo('s1')).status, 200)
+  assert.equal(await readFile(join(scene.cwd, 'a.txt'), 'utf8'), 'a2\n')
+  assert.equal(await readFile(join(locked, 'b.txt'), 'utf8'), 'b2\n')
+})
+
+// ---- fix#255：检查点里有、现在被忽略的文件 ----
+
+test('fix#255 git 种类：检查点里有、现在被忽略、盘上还在的文件，预览标 ignored-now，恢复不覆盖，撤销后还是现在的内容', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v1 第 1 轮的配置\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  // 之后 cfg.local 被加进 .git/info/exclude，内容改成 v2：快照不再收它。
+  await write(join(scene.cwd, '.git', 'info', 'exclude'), 'cfg.local\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v2 现在的配置\n')
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  const preview = await (await scene.service.preview('s1', 1)).json()
+  const row = preview.files.find(file => file.path === 'cfg.local')
+  assert.equal(row.action, 'skip')
+  assert.equal(row.reason, 'ignored-now')
+  const restored = await (await scene.service.restore('s1', 1)).json()
+  assert.equal(restored.ok, true)
+  assert.deepEqual(restored.skipped, [{ path: 'cfg.local', reason: 'ignored-now' }])
+  assert.equal(await readFile(join(scene.cwd, 'cfg.local'), 'utf8'), 'v2 现在的配置\n', '没有覆盖')
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readFile(join(scene.cwd, 'app.js'), 'utf8'), 'v1\n')
+  assert.equal(await readFile(join(scene.cwd, 'cfg.local'), 'utf8'), 'v2 现在的配置\n')
+})
+
+test('fix#255 git 种类：checkout-index 写到一半失败时，现在被忽略、盘上原本没有的文件写回了也照实列进 changed（I2）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, 'cfg.local'), 'v1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  // cfg.local 之后被忽略、从盘上删了：恢复照检查点写回它（盘上没有，不算覆盖）。
+  await write(join(scene.cwd, '.git', 'info', 'exclude'), 'cfg.local\n')
+  await rm(join(scene.cwd, 'cfg.local'))
+  await write(join(locked, 'b.txt'), 'b2\n')
+  await chmod(locked, 0o555)
+  const failed = await (await scene.service.restore('s1', 1)).json()
+  await chmod(locked, 0o755)
+  assert.equal(failed.operation, 'restore')
+  assert.deepEqual(failed.changed, ['cfg.local'], '快照不收被忽略的文件，逐个比内容才看得出写了它')
+  assert.equal(await readFile(join(scene.cwd, 'cfg.local'), 'utf8'), 'v1\n')
+  assert.equal(await readFile(join(locked, 'b.txt'), 'utf8'), 'b2\n')
+})
+
+test('fix#255 git 种类：现在被忽略、盘上没有的文件照检查点写回，撤销删不掉它（已知，复核第 1 条退回；I2b）', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v1 第 1 轮的配置\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, '.git', 'info', 'exclude'), 'cfg.local\n')
+  await rm(join(scene.cwd, 'cfg.local'))
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  // 写回之前的忽略规则判断不了它恢复之后算不算被忽略（恢复可能连 .gitignore 一起写回，见 RG1），
+  // 盘上没有的就照检查点写回。代价：快照不收被忽略的文件，撤销点里没有它，撤销删不掉。
+  const preview = await (await scene.service.preview('s1', 1)).json()
+  assert.equal(preview.files.find(file => file.path === 'cfg.local').action, 'restore')
+  const restored = await (await scene.service.restore('s1', 1)).json()
+  assert.equal(restored.ok, true)
+  assert.equal(await readIn(scene, 'cfg.local'), 'v1 第 1 轮的配置\n')
+  assert.equal(await readIn(scene, 'app.js'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'app.js'), 'v1\n')
+  assert.equal(await readIn(scene, 'cfg.local'), 'v1 第 1 轮的配置\n', '恢复之前它不在，撤销删不掉（已知）')
+})
+
+test('fix#255 复核 git 种类：检查点之后被删、又加进 .gitignore 的文件，恢复照检查点写回；撤销回到恢复之前（RG1）', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, '.gitignore'), '# 不忽略\n')
+  await write(join(scene.cwd, 'secret.env'), 'S1\n')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  // 这一轮删了 secret.env、把它加进 .gitignore，改了 app.js。
+  await rm(join(scene.cwd, 'secret.env'))
+  await write(join(scene.cwd, '.gitignore'), 'secret.env\n')
+  await write(join(scene.cwd, 'app.js'), 'v1 这一轮的改动\n')
+  const preview = await (await scene.service.preview('s1', 1)).json()
+  assert.equal(preview.files.find(file => file.path === 'secret.env').action, 'restore')
+  assert.deepEqual(await (await scene.service.restore('s1', 1)).json(), { ok: true, restored: 3, skipped: [] })
+  assert.equal(await readIn(scene, 'secret.env'), 'S1\n')
+  assert.equal(await readIn(scene, '.gitignore'), '# 不忽略\n')
+  assert.equal(await readIn(scene, 'app.js'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'app.js'), 'v1 这一轮的改动\n')
+  assert.equal(await readIn(scene, '.gitignore'), 'secret.env\n')
+  // secret.env 按恢复之前的规则被忽略，撤销留着它（同 I2b 的已知情况）。
+  assert.equal(await readIn(scene, 'secret.env'), 'S1\n')
+})
+
+test('fix#255 复核 git 种类：恢复带回忽略 out.cfg 的 .gitignore、之后 out.cfg 被删，撤销照恢复之前写回它（UI3）', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, '.gitignore'), 'out.cfg\n')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, '.gitignore'), '# 不忽略\n')
+  await write(join(scene.cwd, 'out.cfg'), 'O1\n')
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'out.cfg'), 'O1\n', '按检查点的规则原本被忽略，恢复不删')
+  await rm(join(scene.cwd, 'out.cfg'))
+  assert.deepEqual(await (await scene.service.undo('s1')).json(), { ok: true, restored: 3, skipped: [] })
+  assert.equal(await readIn(scene, 'out.cfg'), 'O1\n')
+  assert.equal(await readIn(scene, '.gitignore'), '# 不忽略\n')
+  assert.equal(await readIn(scene, 'app.js'), 'v1\n')
+  assert.equal((await scene.service.undo('s1')).status, 404, '撤销点清掉了')
+})
+
+test('fix#255 复核 git 种类：检查点之后目录换成了子模块，预览和恢复都正常，原来在它下面的文件标 submodule、不往子模块里写（SUBM）', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  const pkg = join(scene.cwd, 'pkg')
+  await mkdir(pkg)
+  await write(join(pkg, 'old.txt'), 'old\n')
+  await write(join(pkg, 's.txt'), '检查点时的 s\n')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  // pkg 换成嵌套仓库并登记进 index（子模块）：子模块里也有 s.txt，old.txt 不在盘上。
+  await rm(pkg, { recursive: true })
+  assert.equal((await runGit(scene.work, ['init', pkg])).exitCode, 0)
+  await write(join(pkg, 's.txt'), '子模块里的 s\n')
+  assert.equal((await runGit(pkg, [...COMMIT_IDENTITY, 'add', '-A'])).exitCode, 0)
+  assert.equal((await runGit(pkg, [...COMMIT_IDENTITY, 'commit', '-m', 'sub'])).exitCode, 0)
+  assert.equal((await runGit(scene.cwd, ['add', 'pkg'])).exitCode, 0)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  const preview = await scene.service.preview('s1', 1)
+  assert.equal(preview.status, 200)
+  const rows = (await preview.json()).files.map(file => [file.path, file.action, file.reason])
+  for (const path of ['pkg', 'pkg/old.txt', 'pkg/s.txt']) assert.deepEqual(rows.find(row => row[0] === path), [path, 'skip', 'submodule'])
+  const restored = await (await scene.service.restore('s1', 1)).json()
+  assert.equal(restored.ok, true)
+  assert.deepEqual(restored.skipped.map(item => [item.path, item.reason]).sort(), [['pkg', 'submodule'], ['pkg/old.txt', 'submodule'], ['pkg/s.txt', 'submodule']])
+  assert.equal(await readIn(scene, 'app.js'), 'v0\n')
+  assert.equal(await readIn(scene, 'pkg/old.txt'), null, '没往子模块里写')
+  assert.equal(await readIn(scene, 'pkg/s.txt'), '子模块里的 s\n')
+  assert.equal((await runGit(pkg, ['status', '--porcelain'])).stdout, '')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'app.js'), 'v1\n')
+})
+
+test('fix#255 第二轮 git 种类：撤销时现在被忽略、不覆盖的文件不算没撤回，答成功并清掉撤销点（UI2）', async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await write(join(scene.cwd, '.gitignore'), 'cfg.local\n')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  // 之后 .gitignore 不再忽略 cfg.local，cfg.local 进了快照。
+  await write(join(scene.cwd, '.gitignore'), '# 不忽略\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v1\n')
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  // 恢复带回会忽略 cfg.local 的 .gitignore；cfg.local 按检查点的规则原本被忽略，保留。
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'cfg.local'), 'v1\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v2 恢复之后改的\n')
+  const undone = await scene.service.undo('s1')
+  assert.equal(undone.status, 200)
+  assert.deepEqual(await undone.json(), { ok: true, restored: 2, skipped: [{ path: 'cfg.local', reason: 'ignored-now' }] })
+  assert.equal(await readIn(scene, 'cfg.local'), 'v2 恢复之后改的\n')
+  assert.equal(await readIn(scene, '.gitignore'), '# 不忽略\n')
+  assert.equal(await readIn(scene, 'app.js'), 'v1\n')
+  assert.equal((await scene.service.undo('s1')).status, 404, '撤销点清掉了')
+})
+
+test('fix#255 第二轮 git 种类：撤销没做完时现在被忽略、不覆盖的文件记进撤销点，重试也不覆盖（UI2）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  const locked = join(scene.cwd, 'locked')
+  t.after(async () => { await chmod(locked, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await mkdir(locked)
+  await write(join(scene.cwd, '.gitignore'), 'cfg.local\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, '.gitignore'), '# 不忽略\n')
+  await write(join(scene.cwd, 'cfg.local'), 'v1\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  await write(join(scene.cwd, 'cfg.local'), 'v2 恢复之后改的\n')
+  // locked 只读：撤销写回了 .gitignore（cfg.local 不再被忽略），locked/b.txt 没写成。
+  await chmod(locked, 0o555)
+  const failed = await (await scene.service.undo('s1')).json()
+  await chmod(locked, 0o755)
+  assert.equal(failed.operation, 'undo')
+  assert.deepEqual(JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8')).ignoredPaths, ['cfg.local'])
+  const retried = await (await scene.service.undo('s1')).json()
+  assert.deepEqual(retried, { ok: true, restored: 1, skipped: [{ path: 'cfg.local', reason: 'ignored-now' }] })
+  assert.equal(await readIn(scene, 'cfg.local'), 'v2 恢复之后改的\n', '重试没有覆盖')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+})
+
+// ---- fix#254 第二轮：直接撤销没做完的恢复、出错后的状态不知道、标记失效 ----
+
+test('fix#254 第二轮 git 种类：恢复中途失败后不重试，手改、新建了文件再直接撤销，这些改动都在（H1）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await write(join(scene.cwd, 'z.txt'), 'z 手改\n')
+  await write(join(scene.cwd, 'notes.txt'), '笔记\n')
+  const undone = await (await scene.service.undo('s1')).json()
+  assert.equal(undone.ok, true)
+  assert.equal(await readIn(scene, 'notes.txt'), '笔记\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z 手改\n')
+  // 第一次恢复写过、出错之后没再变过的照样撤回。
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+})
+
+test('fix#254 第二轮 git 种类：恢复中途失败后同一仓库的另一个会话跑了一轮、写了文件，直接撤销，那个文件还在（H1s）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await startTurn(scene.service, 's2', 1, scene.cwd)
+  await write(join(scene.cwd, 's2work.txt'), 's2 写的\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 's2work.txt'), 's2 写的\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+})
+
+test('fix#254 第二轮 git 种类：恢复做完但撤销点写不进（afterIncomplete）→ 手改 → 恢复另一轮 → 撤销，手改还在（AI1）', async t => {
+  let sessionDir
+  let blockFinalWrite = false
+  // checkout-index 起来时写回之前的撤销点已经落盘：在 restore.json 的临时文件名上放一个目录，之后再写 restore.json 报 EISDIR。
+  const scene = await restoreScenario({
+    fault: argv => {
+      if (blockFinalWrite && argv.includes('checkout-index')) mkdirSync(join(sessionDir, 'restore.json.tmp'))
+      return undefined
+    },
+  })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  sessionDir = join(scene.dataRoot, 's1')
+  await write(join(scene.cwd, 'app.js'), 'v0\n')
+  await write(join(scene.cwd, 'b.txt'), 'b0\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v1\n')
+  await write(join(scene.cwd, 'b.txt'), 'b1\n')
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  await write(join(scene.cwd, 'app.js'), 'v2\n')
+  blockFinalWrite = true
+  assert.deepEqual(await (await scene.service.restore('s1', 2)).json(), { ok: true, restored: 1, skipped: [], afterIncomplete: true })
+  blockFinalWrite = false
+  await rm(join(sessionDir, 'restore.json.tmp'), { recursive: true })
+  await write(join(scene.cwd, 'app.js'), 'v 手改\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'app.js'), 'v0\n')
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'app.js'), 'v 手改\n')
+  assert.equal(await readIn(scene, 'b.txt'), 'b1\n')
+})
+
+test('fix#254 第二轮 git 种类：连续两次中途失败、第二次出错后的树快照不出来，再恢复的撤销点仍回到第一次恢复之前（C1）', { skip: process.getuid?.() === 0 }, async t => {
+  const injected = gitFault()
+  injected.armed = false
+  const scene = await restoreScenario({ fault: argv => injected.fault(argv) })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  // 第一次：写了 a.txt、z.txt，删了 later.txt，locked/b.txt 没写成。
+  await interruptedGitRestore(scene)
+  await write(join(scene.cwd, 'a.txt'), 'a 手改\n')
+  // 第二次（重试）：checkout-index 写完了，之后的快照（核对、出错后的树）都失败。
+  injected.checkedOut = false
+  injected.armed = true
+  const second = await (await scene.service.restore('s1', 1)).json()
+  injected.armed = false
+  assert.equal(second.operation, 'restore')
+  const point = JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8'))
+  assert.equal(point.partialTree, undefined, '第二次出错后的树不知道')
+  // 再恢复（这次要删出错之后新建的 notes.txt）→ 撤销。
+  await write(join(scene.cwd, 'notes.txt'), '笔记\n')
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal(await readIn(scene, 'notes.txt'), null)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'a.txt'), 'a 手改\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+  assert.equal(await readIn(scene, 'notes.txt'), '笔记\n')
+})
+
+test('fix#254 第二轮 git 种类：恢复中途失败后本会话又跑了一轮（系统时间往回调过），标记失效，撤销只动这次恢复改的文件（NT1）', { skip: process.getuid?.() === 0 }, async t => {
+  let now = 1_000_000
+  const scene = await restoreScenario({ clock: () => now })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  // 时钟往回调：新的一轮记的时间早于撤销点，只能按记录的先后认出它在后面。
+  now -= 60_000
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  await write(join(scene.cwd, 'c.txt'), '第 2 轮新建\n')
+  assert.equal((await (await scene.service.list('s1')).json()).undo, null, 'list 收起撤销入口')
+  const preview = await (await scene.service.preview('s1', 2)).json()
+  assert.deepEqual(preview.files.map(file => [file.path, file.action]), [['c.txt', 'delete']])
+  assert.equal((await (await scene.service.restore('s1', 2)).json()).ok, true)
+  const undone = await (await scene.service.undo('s1')).json()
+  assert.deepEqual(undone, { ok: true, restored: 1, skipped: [] })
+  assert.equal(await readIn(scene, 'c.txt'), '第 2 轮新建\n')
+  // 第一次恢复写过的没被这次撤销改回去。
+  assert.equal(await readIn(scene, 'a.txt'), 'a1\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z1\n')
+  assert.equal(await readIn(scene, 'later.txt'), null)
+})
+
+test('fix#254 第二轮 git 种类：第二次恢复一个文件都没写成、出错后的状态也不知道时，第一次恢复写过的路径照样回到第一次之前', { skip: process.getuid?.() === 0 }, async t => {
+  const injected = gitFault({ failCheckout: true })
+  injected.armed = false
+  const scene = await restoreScenario({ fault: argv => injected.fault(argv) })
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  // 第 1 轮检查点 a1、b1、z1；改成 a2、b2、z2、later 之后第 2 轮存检查点。
+  const locked = join(scene.cwd, 'locked')
+  await mkdir(locked)
+  await write(join(scene.cwd, 'a.txt'), 'a1\n')
+  await write(join(locked, 'b.txt'), 'b1\n')
+  await write(join(scene.cwd, 'z.txt'), 'z1\n')
+  await startTurn(scene.service, 's1', 1, scene.cwd)
+  await write(join(scene.cwd, 'a.txt'), 'a2\n')
+  await write(join(locked, 'b.txt'), 'b2\n')
+  await write(join(scene.cwd, 'z.txt'), 'z2\n')
+  await write(join(scene.cwd, 'later.txt'), 'later\n')
+  await startTurn(scene.service, 's1', 2, scene.cwd)
+  // 第一次（回到第 1 轮之前）：写了 a.txt、z.txt，删了 later.txt，locked/b.txt 没写成。
+  await chmod(locked, 0o555)
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).operation, 'restore')
+  await chmod(locked, 0o755)
+  // 第二次（回到第 2 轮之前）：checkout-index 一个都没写，比不出写了哪些，出错后的树也快照不出来。
+  injected.armed = true
+  const second = await (await scene.service.restore('s1', 2)).json()
+  injected.armed = false
+  assert.equal(second.changed, null)
+  assert.equal(JSON.parse(await readFile(join(scene.dataRoot, 's1', 'restore.json'), 'utf8')).partialTree, undefined)
+  // 再恢复第 2 轮（这次做完）→ 撤销：回到第一次恢复之前。
+  assert.equal((await (await scene.service.restore('s1', 2)).json()).ok, true)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'z.txt'), 'z2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b2\n')
+})
+
+test('fix#254 第二轮 git 种类：直接撤销没做完的恢复时撤销又中途失败，重试仍不动出错之后改过的文件（H1 的重试）', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await chmod(scene.cwd, 0o755); await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await write(join(scene.cwd, 'z.txt'), 'z 手改\n')
+  await write(join(scene.cwd, 'locked', 'b.txt'), 'b 手改\n')
+  // 撤销要把 a.txt 写回 a2、later.txt 写回来；仓库根只读时 checkout-index 失败。
+  await chmod(scene.cwd, 0o555)
+  const failed = await (await scene.service.undo('s1')).json()
+  await chmod(scene.cwd, 0o755)
+  assert.equal(failed.operation, 'undo')
+  const retried = await (await scene.service.undo('s1')).json()
+  assert.equal(retried.ok, true)
+  assert.equal(await readIn(scene, 'z.txt'), 'z 手改\n')
+  assert.equal(await readIn(scene, 'locked/b.txt'), 'b 手改\n')
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(await readIn(scene, 'later.txt'), 'later\n')
+})
+
+test('fix#254 第二轮 git 种类：出错之后只改了可执行位不算变过，重试再撤销回到原来的内容', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await restoreScenario({})
+  t.after(async () => { await scene.service.dispose(); await rm(scene.work, { recursive: true, force: true }) })
+  await interruptedGitRestore(scene)
+  await chmod(join(scene.cwd, 'a.txt'), 0o755)
+  assert.equal((await (await scene.service.restore('s1', 1)).json()).ok, true)
+  assert.equal((await (await scene.service.undo('s1')).json()).ok, true)
+  assert.equal(await readIn(scene, 'a.txt'), 'a2\n')
+  assert.equal(statSync(join(scene.cwd, 'a.txt')).mode & 0o111, 0, '权限位也回到原来的')
 })

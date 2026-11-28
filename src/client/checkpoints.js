@@ -72,6 +72,7 @@ export const CHECKPOINTS_ZH = {
   'checkpoints.tag.binary': '二进制',
   'checkpoints.tag.submodule': '子模块，不恢复',
   'checkpoints.tag.ignoredInside': '目录里有被忽略的文件',
+  'checkpoints.tag.ignoredNow': '已被 git 忽略，不覆盖',
   'checkpoints.tag.oversized': '无法恢复：文件超过 {mb} MB',
   'checkpoints.tag.oversizedNoLimit': '无法恢复：文件超过大小上限',
   'checkpoints.tag.unsafePath': '无法恢复：目录符号链接指向工作区外',
@@ -96,6 +97,7 @@ export const CHECKPOINTS_ZH = {
   'checkpoints.result.restored': '已恢复 {n} 个文件。',
   'checkpoints.result.partial': '已恢复 {n} 个文件，{skipped} 项没有恢复。',
   'checkpoints.result.undoHint': '恢复前的状态已保存为检查点，可撤销。',
+  'checkpoints.result.afterIncomplete': '恢复后的状态没有完整记录，之后撤销可能会覆盖恢复后的改动。',
   'checkpoints.result.skippedTitle': '没有恢复的',
   'checkpoints.result.undone': '已撤销。',
   'checkpoints.result.notUndoneTitle': '没有撤销的',
@@ -109,11 +111,15 @@ export const CHECKPOINTS_ZH = {
   'checkpoints.error.restoreInterruptedModified': '恢复中途失败：{detail}。已修改：{paths}。',
   'checkpoints.error.undoInterrupted': '撤销中途失败：{detail}。',
   'checkpoints.error.undoInterruptedModified': '撤销中途失败：{detail}。已修改：{paths}。',
+  'checkpoints.error.restoreInterruptedUnknown': '恢复中途失败：{detail}。部分文件可能已修改。',
+  'checkpoints.error.undoInterruptedUnknown': '撤销中途失败：{detail}。部分文件可能已修改。',
+  'checkpoints.error.undoPointUnsaved': '撤销进度没有保存：{detail}。再次撤销可能会被拒绝。',
   'checkpoints.error.untouched': '文件没有改动。',
   'checkpoints.listSeparator': '、',
   'checkpoints.notice.forked': '已从第 {turn} 轮之前分叉，原会话保留。',
   'checkpoints.notice.restoredForked': '已恢复 {n} 个文件，并从第 {turn} 轮之前分叉，原会话保留。',
   'checkpoints.notice.partialForked': '已恢复 {n} 个文件（{skipped} 项没有恢复），并从第 {turn} 轮之前分叉，原会话保留。',
+  'checkpoints.notice.afterIncomplete': '{notice}恢复后的状态没有完整记录，之后撤销可能会覆盖恢复后的改动。',
   'checkpoints.notice.queueFailed': '已从第 {turn} 轮之前分叉，但该轮的消息仍在排队消息中（{reason}）；发送新消息前请先删除。',
   'checkpoints.page.summary': '配置检查点的保留时长、存储上限和排除的会话。',
   'checkpoints.page.keepDays': '保留天数',
@@ -172,6 +178,7 @@ export const CHECKPOINTS_EN = {
   'checkpoints.tag.binary': 'Binary',
   'checkpoints.tag.submodule': 'Submodule, not restored',
   'checkpoints.tag.ignoredInside': 'Directory contains ignored files',
+  'checkpoints.tag.ignoredNow': 'Ignored by git, not overwritten',
   'checkpoints.tag.oversized': 'Cannot restore: file exceeds {mb} MB',
   'checkpoints.tag.oversizedNoLimit': 'Cannot restore: file exceeds the size limit',
   'checkpoints.tag.unsafePath': 'Cannot restore: a directory symlink points outside the workspace',
@@ -196,6 +203,7 @@ export const CHECKPOINTS_EN = {
   'checkpoints.result.restored': 'Restored {n} files.',
   'checkpoints.result.partial': 'Restored {n} files; {skipped} items were not restored.',
   'checkpoints.result.undoHint': 'The pre-restore state was saved as a checkpoint and can be undone.',
+  'checkpoints.result.afterIncomplete': 'The post-restore state was not fully recorded, so undoing later may overwrite changes made after the restore.',
   'checkpoints.result.skippedTitle': 'Not restored',
   'checkpoints.result.undone': 'Undone.',
   'checkpoints.result.notUndoneTitle': 'Not undone',
@@ -209,11 +217,15 @@ export const CHECKPOINTS_EN = {
   'checkpoints.error.restoreInterruptedModified': 'Restore failed partway through: {detail}. Modified: {paths}.',
   'checkpoints.error.undoInterrupted': 'Undo failed partway through: {detail}.',
   'checkpoints.error.undoInterruptedModified': 'Undo failed partway through: {detail}. Modified: {paths}.',
+  'checkpoints.error.restoreInterruptedUnknown': 'Restore failed partway through: {detail}. Some files may have been modified.',
+  'checkpoints.error.undoInterruptedUnknown': 'Undo failed partway through: {detail}. Some files may have been modified.',
+  'checkpoints.error.undoPointUnsaved': 'The undo progress was not saved: {detail}. Undoing again may be refused.',
   'checkpoints.error.untouched': 'No files were changed.',
   'checkpoints.listSeparator': ', ',
   'checkpoints.notice.forked': 'Forked from before turn {turn}. The original session is kept.',
   'checkpoints.notice.restoredForked': 'Restored {n} files and forked from before turn {turn}. The original session is kept.',
   'checkpoints.notice.partialForked': 'Restored {n} files ({skipped} items not restored) and forked from before turn {turn}. The original session is kept.',
+  'checkpoints.notice.afterIncomplete': '{notice} The post-restore state was not fully recorded, so undoing later may overwrite changes made after the restore.',
   'checkpoints.notice.queueFailed': "Forked from before turn {turn}, but that turn's message is still in the queued messages ({reason}). Remove it before sending a new message.",
   'checkpoints.page.summary': 'Configure checkpoint retention, storage limits and excluded sessions.',
   'checkpoints.page.keepDays': 'Days to keep',
@@ -413,14 +425,15 @@ export function checkpointsReasonText(failure) {
 
 /**
  * 写回做到一半失败（宿主答 failed，带 operation、changed、detail）时弹窗里的那一整行：哪一种写回
- * 中途失败、原始报错、已经改动的文件（changed 由 checkpointsSay 按词典的分隔符拼）。不套「未恢复：」：
- * 文件可能已经改了一部分。纯函数。
- * @param {{reason: string, operation: 'restore' | 'undo', changed: string[], detail?: string}} failure 失败。
+ * 中途失败、原始报错、已经改动的文件（changed 由 checkpointsSay 按词典的分隔符拼）；changed 是 null
+ * （宿主不知道改了哪些）时写「部分文件可能已修改」。不套「未恢复：」：文件可能已经改了一部分。纯函数。
+ * @param {{reason: string, operation: 'restore' | 'undo', changed: string[] | null, detail?: string}} failure 失败。
  * @returns {{key: string, params: Record<string, unknown>}} 词条和参数。
  */
 function checkpointsInterruptedLine(failure) {
   const detail = checkpointsDetailOf(failure) || failure.reason
   const undo = failure.operation === 'undo'
+  if (failure.changed === null) return { key: undo ? 'checkpoints.error.undoInterruptedUnknown' : 'checkpoints.error.restoreInterruptedUnknown', params: { detail } }
   if (failure.changed.length === 0) return { key: undo ? 'checkpoints.error.undoInterrupted' : 'checkpoints.error.restoreInterrupted', params: { detail } }
   return {
     key: undo ? 'checkpoints.error.undoInterruptedModified' : 'checkpoints.error.restoreInterruptedModified',
@@ -459,6 +472,7 @@ const CHECKPOINTS_SKIP_TAGS = {
     reasons: {
       submodule: 'checkpoints.tag.submodule',
       'ignored-inside': 'checkpoints.tag.ignoredInside',
+      'ignored-now': 'checkpoints.tag.ignoredNow',
       'changed-after': 'checkpoints.tag.changedAfter',
       'unsafe-path': 'checkpoints.tag.unsafePath',
     },
@@ -466,11 +480,12 @@ const CHECKPOINTS_SKIP_TAGS = {
     oversizedNoLimit: 'checkpoints.tag.oversizedNoLimit',
     other: 'checkpoints.tag.skip',
   },
-  // 撤销要回到的是恢复之前的样子，不是检查点：原因照撤销的说法写。目录里有被忽略的文件两边一样。
+  // 撤销要回到的是恢复之前的样子，不是检查点：原因照撤销的说法写。目录里有被忽略的文件、现在被忽略不覆盖，两边一样。
   undo: {
     reasons: {
       submodule: 'checkpoints.undoTag.submodule',
       'ignored-inside': 'checkpoints.tag.ignoredInside',
+      'ignored-now': 'checkpoints.tag.ignoredNow',
       'changed-after': 'checkpoints.undoTag.changedAfter',
       'unsafe-path': 'checkpoints.undoTag.unsafePath',
     },
@@ -621,19 +636,21 @@ export function checkpointsResultLine(result, kind) {
 }
 
 /**
- * 分叉成功后新会话输入框上方那一行提示（样稿 G）。纯函数。
+ * 分叉成功后新会话输入框上方那一行提示（样稿 G）。恢复后的状态没记全（afterIncomplete）时整句后面
+ * 接上弹窗里同一句提示：分叉成功弹窗就关了，这是用户唯一看得到的地方。纯函数。
  * @param {number} turn 轮次号。
- * @param {{restored: number, skipped: object[]} | undefined} restored 先恢复了文件时的结果；只分叉时 undefined。
- * @returns {{key: string, params: Record<string, string>}} 词条和参数。
+ * @param {{restored: number, skipped: object[], afterIncomplete?: true} | undefined} restored 先恢复了文件时的结果；只分叉时 undefined。
+ * @returns {{key: string, params: Record<string, string | object>}} 词条和参数（checkpointsSay 读成句子）。
  */
 export function checkpointsForkNotice(turn, restored) {
   const params = { turn: String(turn) }
   if (restored === undefined) return { key: 'checkpoints.notice.forked', params }
   const n = String(checkpointsCount(restored.restored))
   const skipped = Array.isArray(restored.skipped) ? restored.skipped.length : 0
-  return skipped === 0
+  const notice = skipped === 0
     ? { key: 'checkpoints.notice.restoredForked', params: { ...params, n } }
     : { key: 'checkpoints.notice.partialForked', params: { ...params, n, skipped: String(skipped) } }
+  return restored.afterIncomplete === true ? { key: 'checkpoints.notice.afterIncomplete', params: { notice } } : notice
 }
 
 // ---------- 纯函数：弹窗的状态机 ----------
@@ -807,6 +824,7 @@ export function checkpointsDialogView(state, { undo, now, cwd, maxFileMB } = {})
     const skipped = Array.isArray(result?.skipped) ? result.skipped : []
     const body = [{ kind: 'result', tone: 'success', text: checkpointsResultLine(result, kind) }]
     if (skipped.length > 0) body.push(skippedBlock(skipped, kind))
+    if (kind === 'restore' && result?.afterIncomplete === true) body.push({ kind: 'note', tone: 'warning', text: { key: 'checkpoints.result.afterIncomplete' } })
     return body
   }
 
@@ -879,9 +897,11 @@ export function checkpointsDialogView(state, { undo, now, cwd, maxFileMB } = {})
     view.body.push({ kind: 'result', tone: 'error', text }, skippedBlock(notUndone, 'undo'))
   } else if (step !== 'fork' && state.error?.operation !== undefined) {
     // 写回做到一半失败（宿主答 failed，带 operation、changed、detail）：整行由 checkpointsInterruptedLine 写。
-    // 改过文件的恢复写「可撤销」（结果视图里没有撤销按钮）；撤销有「重试」；一个都没改时写「文件没有改动」。
+    // 改过（或可能改过）文件的恢复写「可撤销」（结果视图里没有撤销按钮）；撤销有「重试」；
+    // 宿主确知一个都没改（changed 是空数组）时才写「文件没有改动」，不知道改了哪些（null）时不写。
     view.body.push({ kind: 'result', tone: 'error', text: checkpointsInterruptedLine(state.error) })
-    const note = state.error.changed.length === 0 ? 'checkpoints.error.untouched' : state.error.operation === 'restore' ? 'checkpoints.result.undoHint' : undefined
+    const untouched = Array.isArray(state.error.changed) && state.error.changed.length === 0
+    const note = untouched ? 'checkpoints.error.untouched' : state.error.operation === 'restore' ? 'checkpoints.result.undoHint' : undefined
     if (note !== undefined) view.body.push({ kind: 'note', tone: 'info', text: { key: note } })
   } else {
     const errorKey = step === 'undo' ? 'checkpoints.error.undo' : step === 'fork' ? 'checkpoints.error.fork' : 'checkpoints.error.restore'
@@ -891,6 +911,10 @@ export function checkpointsDialogView(state, { undo, now, cwd, maxFileMB } = {})
     if (step !== 'fork' && CHECKPOINTS_UNTOUCHED_REASONS.has(state.error?.reason)) {
       view.body.push({ kind: 'note', tone: 'info', text: { key: 'checkpoints.error.untouched' } })
     }
+  }
+  if (step === 'undo' && typeof state.error?.undoPointError === 'string') {
+    // 宿主没能把撤销进度记进撤销点：再撤销时多半答「恢复后工作区已有改动」。
+    view.body.push({ kind: 'note', tone: 'warning', text: { key: 'checkpoints.error.undoPointUnsaved', params: { detail: checkpointsDetailOf({ detail: state.error.undoPointError }) } } })
   }
   if (step !== 'fork' && CHECKPOINTS_FINAL_REASONS.has(state.error?.reason)) {
     view.buttons.push(button('cancel', closeLabel, 'primary', 'close'))
@@ -941,7 +965,8 @@ const CHECKPOINTS_ADOPT = {
   },
   restore(body) {
     if (!Number.isSafeInteger(body.restored) || !Array.isArray(body.skipped)) return undefined
-    return { ok: true, restored: body.restored, skipped: body.skipped.filter(item => checkpointsIsObject(item) && typeof item.path === 'string') }
+    const adopted = { ok: true, restored: body.restored, skipped: body.skipped.filter(item => checkpointsIsObject(item) && typeof item.path === 'string') }
+    return body.afterIncomplete === true ? { ...adopted, afterIncomplete: true } : adopted
   },
   config(body) {
     return checkpointsIsObject(body.config) ? { ok: true, config: body.config } : undefined
@@ -950,19 +975,21 @@ const CHECKPOINTS_ADOPT = {
 
 /**
  * 失败回答里的数据字段（接口文档「失败的 reason」）：核过类型才留，类型不对的丢掉。detail 是原始报错，
- * cwd 是 not-in-repo 的工作目录；operation 是 'restore' 或 'undo' 时才和 changed（只留字符串）一起留；
- * 撤销做了一部分时的 restored、skipped 照 restore 的成功回答核。
+ * cwd 是 not-in-repo 的工作目录；operation 是 'restore' 或 'undo' 时才和 changed 一起留，changed 是数组
+ * 时只留字符串，不是数组（宿主答 null，不知道改了哪些）时为 null；撤销做了一部分时的 restored、skipped
+ * 照 restore 的成功回答核；undoPointError 是撤销没做完时撤销进度没存上的原始报错。
  * @param {unknown} source 宿主的失败回答，或数据层整理过的失败。
- * @returns {{detail?: string, cwd?: string, operation?: 'restore' | 'undo', changed?: string[], restored?: number, skipped?: object[]}} 数据字段。
+ * @returns {{detail?: string, cwd?: string, undoPointError?: string, operation?: 'restore' | 'undo', changed?: string[] | null, restored?: number, skipped?: object[]}} 数据字段。
  */
 function checkpointsFailureData(source) {
   const data = {}
   if (!checkpointsIsObject(source)) return data
   if (typeof source.detail === 'string') data.detail = source.detail
   if (typeof source.cwd === 'string') data.cwd = source.cwd
-  if ((source.operation === 'restore' || source.operation === 'undo') && Array.isArray(source.changed)) {
+  if (typeof source.undoPointError === 'string') data.undoPointError = source.undoPointError
+  if (source.operation === 'restore' || source.operation === 'undo') {
     data.operation = source.operation
-    data.changed = source.changed.filter(path => typeof path === 'string')
+    data.changed = Array.isArray(source.changed) ? source.changed.filter(path => typeof path === 'string') : null
   }
   const partial = CHECKPOINTS_ADOPT.restore(source)
   if (partial !== undefined) {
@@ -1161,7 +1188,7 @@ export function startCheckpointsRunWatcher(deps) {
  * 提示（样稿 G）。依赖全部注入，测试用假的。分叉失败（fork、持有子会话、等它就绪）抛出，
  * 调用方写在弹窗里；排队消息清不掉不抛：子会话已经打开，在它的输入框上方报错。
  * @param {object} deps 依赖：fork、using、openSession、inputFor、t、warn；可选 inboxWaitMs。
- * @param {{sessionId: string, atSeq: number, turn: number, restored?: {restored: number, skipped: object[]}}} request 源会话、分叉点、轮次号（提示里用）、先恢复了文件时的结果。
+ * @param {{sessionId: string, atSeq: number, turn: number, restored?: {restored: number, skipped: object[], afterIncomplete?: true}}} request 源会话、分叉点、轮次号（提示里用）、先恢复了文件时的结果。
  * @returns {Promise<{outcome: 'forked' | 'queue-failed', childId: string}>} 结局。
  * @throws {Error} 分叉失败时。
  */
@@ -1181,7 +1208,7 @@ export async function checkpointsForkSession(deps, request) {
       notice = { key: 'checkpoints.notice.queueFailed', params: { turn: String(request.turn), reason: checkpointsErrorMessage(error) } }
     }
     try {
-      deps.inputFor(reference.binding.ctx)?.notify(level, deps.t(notice.key, notice.params))
+      deps.inputFor(reference.binding.ctx)?.notify(level, checkpointsSay(deps.t, notice))
     } catch (error) {
       // 提示发不出去（conversation 服务没装上之类）不影响结果：会话已经分叉并切过去。
       deps.warn?.(`dsh-workbench/checkpoints: 显示分叉提示失败：${checkpointsErrorMessage(error)}`)
@@ -1214,7 +1241,7 @@ export async function runCheckpointsTask(task, context, deps, dispatch) {
       dispatch({ type: 'failed', token, step: 'restore', failure: result })
       return
     }
-    restored = { restored: result.restored, skipped: result.skipped }
+    restored = { restored: result.restored, skipped: result.skipped, ...(result.afterIncomplete === true ? { afterIncomplete: true } : {}) }
     dispatch({ type: 'succeeded', token, step: 'restore', result: restored })
     if (task === 'restore') return
   }

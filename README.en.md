@@ -12,12 +12,12 @@ A workbench plugin for the DeepSeek Harness (DSH) desktop app, with tasks, chang
 
 ## Installation
 
-The package is not published to npm yet. Download the tgz from [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) and save it locally, then open Plugins → Add plugin in DSH and enter its **absolute path**, for example `/absolute/path/miint-sunny-dsh-workbench-0.2.0.tgz`.
+The package is not published to npm yet. Download the tgz from [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) and save it locally, then open Plugins → Add plugin in DSH and enter its **absolute path**, for example `/absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz`.
 
 Alternatively, fully quit DSH and use the App-bundled `dsh` command for your profile. These examples use `desktop`:
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.0.tgz
+dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz
 ```
 
 After npm publication, enter `@miint-sunny/dsh-workbench` in the same dialog, or run:

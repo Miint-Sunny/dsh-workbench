@@ -185,3 +185,30 @@ test('store：sizeBytes 把会话目录整个算进去（jsonl、meta、restore 
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('store：restore.json 的新字段（fix#254、fix#255 第二轮）读写一致，类型不对时整份当没有', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dwb-store-'))
+  try {
+    const store = createCheckpointsStore(root)
+    const file = { kind: 'file', sha1: 'c'.repeat(40), mode: 420 }
+    const git = { time: 1, turn: 2, kind: 'git', root: '/r', tree: 't', latestSeq: 20, interrupted: 'restore', startTree: 'n', plannedTree: 'e', partialTree: 'p' }
+    await store.writeRestore('s1', git)
+    assert.deepEqual(await store.readRestore('s1'), git)
+    const files = { time: 1, turn: 2, kind: 'files', root: '/r', captures: { 'a.txt': file }, latestSeq: 0, interrupted: 'restore', startCaptures: { 'a.txt': { kind: 'unknown' } }, plannedCaptures: { 'a.txt': { kind: 'absent' } } }
+    await store.writeRestore('s1', files)
+    assert.deepEqual(await store.readRestore('s1'), files)
+    const undo = { ...git, interrupted: 'undo', afterTree: 'a', ignoredPaths: ['cfg.local'] }
+    await store.writeRestore('s1', undo)
+    assert.deepEqual(await store.readRestore('s1'), undo)
+    for (const bad of [
+      { ...git, latestSeq: '20' }, { ...git, startTree: '' }, { ...git, plannedTree: 7 },
+      { ...files, startCaptures: { '../x': file } }, { ...files, plannedCaptures: { 'a.txt': { kind: 'other' } } },
+      { ...undo, ignoredPaths: 'cfg.local' }, { ...undo, ignoredPaths: [1] },
+    ]) {
+      await store.writeRestore('s1', bad)
+      assert.equal(await store.readRestore('s1'), undefined, JSON.stringify(bad))
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

@@ -654,3 +654,117 @@ test('git 层：xcode-select 卡住时 resolveGitExecutable 最多等 10 秒（�
     await rm(work, { recursive: true, force: true })
   }
 })
+
+// ---- fix#253：出错时带上已经动过的路径 ----
+
+/**
+ * 包一层运行器注入失败：跑过 checkout-index 之后的 write-tree（核对时的快照）答失败；failCheckout
+ * 时 checkout-index 本身也不真跑、直接答失败；failHash 时之后的 hash-object（逐个路径比内容）也答失败。
+ * @param {object} runner 真的运行器。
+ * @param {{ failCheckout?: boolean, failHash?: boolean }} [options] 要不要让 checkout-index、hash-object 失败。
+ * @returns {object} 运行器。
+ */
+function faultyRunner(runner, { failCheckout = false, failHash = false } = {}) {
+  let checkedOut = false
+  return {
+    async run(args, options) {
+      if (args[0] === 'checkout-index') {
+        checkedOut = true
+        if (failCheckout) return { exitCode: 1, stdout: '', stderr: 'error: injected checkout-index failure', truncated: false }
+      }
+      if (checkedOut && args[0] === 'write-tree') return { exitCode: 128, stdout: '', stderr: 'fatal: injected write-tree failure', truncated: false }
+      if (checkedOut && failHash && args[0] === 'hash-object') return { exitCode: 128, stdout: '', stderr: 'fatal: injected hash-object failure', truncated: false }
+      return runner.run(args, options)
+    },
+  }
+}
+
+test('fix#253 git 层：checkout-index 写到一半失败，报错带上删掉的和它真写了的路径', { skip: process.getuid?.() === 0 }, async t => {
+  const scene = await scenario()
+  t.after(async () => {
+    await chmod(join(scene.repo, 'locked'), 0o755)
+    await rm(scene.work, { recursive: true, force: true })
+  })
+  const workspace = await scene.openWorkspace()
+  await mkdir(join(scene.repo, 'locked'))
+  await write(join(scene.repo, 'a.txt'), 'a1\n')
+  await write(join(scene.repo, 'locked', 'b.txt'), 'b1\n')
+  await write(join(scene.repo, 'z.txt'), 'z1\n')
+  const target = await snapshotTree(scene.runner, workspace)
+  await write(join(scene.repo, 'a.txt'), 'a2\n')
+  await write(join(scene.repo, 'locked', 'b.txt'), 'b2\n')
+  await write(join(scene.repo, 'z.txt'), 'z2\n')
+  await write(join(scene.repo, 'later.txt'), '检查点之后新建\n')
+  // locked 目录只读：checkout-index 删不掉旧的 b.txt，跳过它接着写 z.txt，最后才报错。
+  await chmod(join(scene.repo, 'locked'), 0o555)
+  const error = await restoreTree(scene.runner, workspace, target).then(() => assert.fail('应该抛错'), caught => caught)
+  await chmod(join(scene.repo, 'locked'), 0o755)
+  assert.match(error.message, /checkout-index/)
+  assert.deepEqual(error.changedPaths, ['later.txt', 'a.txt', 'z.txt'])
+  assert.equal(await readFile(join(scene.repo, 'a.txt'), 'utf8'), 'a1\n')
+  assert.equal(await readFile(join(scene.repo, 'locked', 'b.txt'), 'utf8'), 'b2\n')
+  assert.equal(await readFile(join(scene.repo, 'z.txt'), 'utf8'), 'z1\n')
+})
+
+test('fix#253 git 层：写完之后核对时快照出错，报错带上删掉和写回的全部路径', async t => {
+  const scene = await scenario()
+  t.after(() => rm(scene.work, { recursive: true, force: true }))
+  const workspace = await scene.openWorkspace()
+  await write(join(scene.repo, 'a.txt'), 'a1\n')
+  const target = await snapshotTree(scene.runner, workspace)
+  await write(join(scene.repo, 'a.txt'), 'a2\n')
+  await write(join(scene.repo, 'later.txt'), '检查点之后新建\n')
+  const error = await restoreTree(faultyRunner(scene.runner), workspace, target).then(() => assert.fail('应该抛错'), caught => caught)
+  assert.match(error.message, /injected write-tree failure/)
+  assert.deepEqual(error.changedPaths, ['later.txt', 'a.txt'])
+  assert.equal(await readFile(join(scene.repo, 'a.txt'), 'utf8'), 'a1\n', '核对之前已经写回')
+})
+
+test('fix#253 git 层：checkout-index 失败、逐个比内容也出错时不知道写了哪些，报错不带 changedPaths', async t => {
+  const scene = await scenario()
+  t.after(() => rm(scene.work, { recursive: true, force: true }))
+  const workspace = await scene.openWorkspace()
+  await write(join(scene.repo, 'a.txt'), 'a1\n')
+  const target = await snapshotTree(scene.runner, workspace)
+  await write(join(scene.repo, 'a.txt'), 'a2\n')
+  await write(join(scene.repo, 'later.txt'), '检查点之后新建\n')
+  const error = await restoreTree(faultyRunner(scene.runner, { failCheckout: true, failHash: true }), workspace, target).then(() => assert.fail('应该抛错'), caught => caught)
+  assert.match(error.message, /injected checkout-index failure/)
+  assert.equal(Object.hasOwn(error, 'changedPaths'), false)
+})
+
+test('fix#255 第二轮 git 层：前面某一级目录现在是符号链接的写入目标不问忽略规则（git check-ignore 会整条报错），照常写回', async t => {
+  const scene = await scenario()
+  t.after(() => rm(scene.work, { recursive: true, force: true }))
+  const workspace = await scene.openWorkspace()
+  await mkdir(join(scene.repo, 'lib'))
+  await write(join(scene.repo, 'lib', 'x.txt'), 'x1\n')
+  const target = await snapshotTree(scene.runner, workspace)
+  // lib 换成指到仓库外面的符号链接，外面也有一个 x.txt。
+  const outside = join(scene.work, 'outside')
+  await mkdir(outside)
+  await write(join(outside, 'x.txt'), '外面的\n')
+  await rm(join(scene.repo, 'lib'), { recursive: true })
+  await symlink(outside, join(scene.repo, 'lib'))
+  const result = await restoreTree(scene.runner, workspace, target)
+  assert.deepEqual(result.skipped, [])
+  assert.equal(lstatSync(join(scene.repo, 'lib')).isDirectory(), true)
+  assert.equal(await readFile(join(scene.repo, 'lib', 'x.txt'), 'utf8'), 'x1\n')
+  assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), '外面的\n')
+})
+
+test('fix#255 复核 git 层：ignoredPaths 照字面问名字像 pathspec 魔法的路径；有路径让 git check-ignore 整条报错（子模块里）时逐个问，问不了的当没被忽略', async t => {
+  const scene = await scenario()
+  t.after(() => rm(scene.work, { recursive: true, force: true }))
+  const workspace = await scene.openWorkspace()
+  await write(join(scene.repo, '.gitignore'), '*.log\n')
+  assert.deepEqual([...await ignoredPaths(scene.runner, workspace, [':!a.log', ':(glob)b.log', 'c.txt'])].sort(), [':!a.log', ':(glob)b.log'])
+  // pkg 是登记进 index 的嵌套仓库（子模块）：问它下面的路径，git check-ignore 整条以 128 退出。
+  const pkg = join(scene.repo, 'pkg')
+  assert.equal((await runGit(scene.work, ['init', pkg])).exitCode, 0)
+  await write(join(pkg, 'x.log'), 'x\n')
+  assert.equal((await runGit(pkg, [...COMMIT_IDENTITY, 'add', '-A'])).exitCode, 0)
+  assert.equal((await runGit(pkg, [...COMMIT_IDENTITY, 'commit', '-m', 'sub'])).exitCode, 0)
+  assert.equal((await runGit(scene.repo, ['add', 'pkg'])).exitCode, 0)
+  assert.deepEqual([...await ignoredPaths(scene.runner, workspace, ['a.log', 'pkg/x.log', 'c.txt'])], ['a.log'])
+})

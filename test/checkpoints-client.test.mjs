@@ -577,6 +577,26 @@ test('chore#106 写回中途失败：整行写「恢复（撤销）中途失败�
   ])
 })
 
+test('fix#253 写回中途失败、宿主不知道改了哪些（changed 为 null）：写「部分文件可能已修改」，不写「文件没有改动」', () => {
+  const detail = 'git checkout-index failed: error: unable to unlink old \'locked/b.txt\': Permission denied'
+  const viewOf = step => checkpointsDialogView(run([
+    { type: step === 'undo' ? 'undo' : 'confirm' },
+    { type: 'failed', token: 1, step, failure: { reason: 'failed', message: '宿主写给日志的句子', operation: step, changed: null, detail } },
+  ], readyState()), CONTEXT)
+  // 恢复：可能改过文件，照改过文件写「可撤销」
+  const restored = viewOf('restore')
+  assert.deepEqual(restored.body, [
+    { kind: 'result', tone: 'error', text: { key: 'checkpoints.error.restoreInterruptedUnknown', params: { detail } } },
+    { kind: 'note', tone: 'info', text: { key: 'checkpoints.result.undoHint' } },
+  ])
+  assert.deepEqual(buttonsOf(restored), [['cancel', 'checkpoints.button.cancel', 'close', false], ['retry', 'checkpoints.button.retry', 'confirm', false]])
+  const undone = viewOf('undo')
+  assert.deepEqual(undone.body, [
+    { kind: 'result', tone: 'error', text: { key: 'checkpoints.error.undoInterruptedUnknown', params: { detail } } },
+  ])
+  assert.deepEqual(buttonsOf(undone), [['cancel', 'checkpoints.button.cancel', 'close', false], ['retry', 'checkpoints.button.retry', 'undo', false]])
+})
+
 test('checkpointsDialogView：两样都做——恢复完正在分叉，分叉失败写原因、重试只分叉', () => {
   const restored = run([{ type: 'confirm' }, { type: 'succeeded', token: 1, step: 'restore', result: RESTORED }], readyState())
   const working = checkpointsDialogView(restored, CONTEXT)
@@ -688,6 +708,15 @@ test('chore#106 createCheckpointsApi：失败回答里的数据字段（detail�
   const broken = createCheckpointsApi(fakeFetch({ list: { status: 500, body: { ok: false, reason: 'failed', message: '处理请求时出错：EIO', detail: 'EIO: i/o error, read' } } }).fetchImpl)
   await broken.list('s1')
   assert.deepEqual(broken.peek('s1').error, { reason: 'failed', message: '处理请求时出错：EIO', detail: 'EIO: i/o error, read' })
+})
+
+test('fix#253 createCheckpointsApi：写回中途失败的 changed 是 null 或不是数组时记 null（不知道改了哪些），operation 照留', async () => {
+  const api = createCheckpointsApi(fakeFetch({
+    restore: { status: 500, body: { ok: false, reason: 'failed', message: 'x', operation: 'restore', changed: null, detail: 'EIO' } },
+    undo: { status: 500, body: { ok: false, reason: 'failed', message: 'x', operation: 'undo', detail: 'EIO' } },
+  }).fetchImpl)
+  assert.deepEqual(await api.restore('s1', 3), { ok: false, reason: 'failed', message: 'x', operation: 'restore', changed: null, detail: 'EIO' })
+  assert.deepEqual(await api.undo('s1'), { ok: false, reason: 'failed', message: 'x', operation: 'undo', changed: null, detail: 'EIO' })
 })
 
 test('createCheckpointsApi：list 里写坏的记录跳过，别的照常', async () => {
@@ -1137,6 +1166,92 @@ test('chore#106 英文界面：同样的失败写成英文句子，不夹中文�
   ])
   assert.deepEqual(await say('preview', HOST_FAILURES.previewCrashed), [`Could not calculate the files to change: ${RAW_WRITE_TREE_ERROR}`])
   for (const line of lines) assert.doesNotMatch(line, /[　-〿㐀-鿿＀-￯]/u, line)
+})
+
+test('fix#253 中英文界面：宿主不知道改了哪些（changed 为 null）——写「部分文件可能已修改」，不写「文件没有改动」', async () => {
+  const answer = operation => ({
+    status: 500,
+    body: {
+      ok: false, reason: 'failed', operation, changed: null, detail: RAW_CHECKOUT_ERROR,
+      message: `${operation === 'undo' ? '撤销' : '恢复'}中途失败：${RAW_CHECKOUT_ERROR}。不确定修改了哪些文件。撤销点已保留，可撤销。`,
+    },
+  })
+  assert.deepEqual(await failureLines('restore', answer('restore'), CHECKPOINTS_ZH), [
+    `恢复中途失败：${RAW_CHECKOUT_ERROR}。部分文件可能已修改。`,
+    '恢复前的状态已保存为检查点，可撤销。',
+  ])
+  assert.deepEqual(await failureLines('undo', answer('undo'), CHECKPOINTS_ZH), [`撤销中途失败：${RAW_CHECKOUT_ERROR}。部分文件可能已修改。`])
+  assert.deepEqual(await failureLines('restore', answer('restore'), CHECKPOINTS_EN), [
+    `Restore failed partway through: ${RAW_CHECKOUT_ERROR}. Some files may have been modified.`,
+    'The pre-restore state was saved as a checkpoint and can be undone.',
+  ])
+  assert.deepEqual(await failureLines('undo', answer('undo'), CHECKPOINTS_EN), [`Undo failed partway through: ${RAW_CHECKOUT_ERROR}. Some files may have been modified.`])
+})
+
+test('fix#253 返工 数据层：恢复成功的 afterIncomplete、撤销失败的 undoPointError 核过类型再交回', async () => {
+  const api = createCheckpointsApi(fakeFetch({
+    restore: { status: 200, body: { ok: true, restored: 1, skipped: [], afterIncomplete: true } },
+    undo: { status: 500, body: { ok: false, reason: 'failed', message: 'x', operation: 'undo', changed: ['a.txt'], detail: 'EACCES', undoPointError: 'EISDIR: illegal operation on a directory' } },
+  }).fetchImpl)
+  assert.deepEqual(await api.restore('s1', 3), { ok: true, restored: 1, skipped: [], afterIncomplete: true })
+  assert.deepEqual(await api.undo('s1'),
+    { ok: false, reason: 'failed', message: 'x', operation: 'undo', changed: ['a.txt'], detail: 'EACCES', undoPointError: 'EISDIR: illegal operation on a directory' })
+  const odd = createCheckpointsApi(fakeFetch({
+    restore: { status: 200, body: { ok: true, restored: 1, skipped: [], afterIncomplete: 'yes' } },
+    undo: { status: 500, body: { ok: false, reason: 'failed', message: 'x', undoPointError: 7 } },
+  }).fetchImpl)
+  assert.deepEqual(await odd.restore('s1', 3), { ok: true, restored: 1, skipped: [] })
+  assert.deepEqual(await odd.undo('s1'), { ok: false, reason: 'failed', message: 'x' })
+})
+
+test('fix#253 返工 中英文界面：恢复后的状态没记全、撤销进度没存上时各多一行提示', async () => {
+  const incomplete = { status: 200, body: { ok: true, restored: 1, skipped: [], afterIncomplete: true } }
+  const unsaved = {
+    status: 500,
+    body: { ok: false, reason: 'failed', operation: 'undo', changed: ['a.txt'], detail: RAW_CHECKOUT_ERROR, undoPointError: 'EISDIR: illegal operation on a directory', message: 'x' },
+  }
+  assert.deepEqual(await failureLines('restore', incomplete, CHECKPOINTS_ZH), [
+    '已恢复 1 个文件。',
+    '恢复后的状态没有完整记录，之后撤销可能会覆盖恢复后的改动。',
+    '恢复前的状态已保存为检查点，可撤销。',
+  ])
+  assert.deepEqual(await failureLines('undo', unsaved, CHECKPOINTS_ZH), [
+    `撤销中途失败：${RAW_CHECKOUT_ERROR}。已修改：a.txt。`,
+    '撤销进度没有保存：EISDIR: illegal operation on a directory。再次撤销可能会被拒绝。',
+  ])
+  assert.deepEqual(await failureLines('restore', incomplete, CHECKPOINTS_EN), [
+    'Restored 1 files.',
+    'The post-restore state was not fully recorded, so undoing later may overwrite changes made after the restore.',
+    'The pre-restore state was saved as a checkpoint and can be undone.',
+  ])
+  assert.deepEqual(await failureLines('undo', unsaved, CHECKPOINTS_EN), [
+    `Undo failed partway through: ${RAW_CHECKOUT_ERROR}. Modified: a.txt.`,
+    'The undo progress was not saved: EISDIR: illegal operation on a directory. Undoing again may be refused.',
+  ])
+})
+
+test('fix#255 现在被 git 忽略、不覆盖的文件：恢复和撤销的列表都标这一条（中英文；判断用 git check-ignore，.git/info/exclude、全局排除也算）', () => {
+  const row = { path: 'cfg.local', action: 'skip', reason: 'ignored-now' }
+  assert.deepEqual(fileRowView(row, {}), { path: 'cfg.local', tag: { key: 'checkpoints.tag.ignoredNow' } })
+  assert.deepEqual(fileRowView(row, { undo: true }), { path: 'cfg.local', tag: { key: 'checkpoints.tag.ignoredNow' } })
+  assert.equal(checkpointsSay(translatorOf(CHECKPOINTS_ZH), { key: 'checkpoints.tag.ignoredNow' }), '已被 git 忽略，不覆盖')
+  assert.equal(checkpointsSay(translatorOf(CHECKPOINTS_EN), { key: 'checkpoints.tag.ignoredNow' }), 'Ignored by git, not overwritten')
+})
+
+test('fix#253 第二轮 分叉：恢复后的状态没记全时，新会话输入框上方的提示接上弹窗里同一句（中英文）', async () => {
+  assert.deepEqual(checkpointsForkNotice(3, { restored: 1, skipped: [], afterIncomplete: true }),
+    { key: 'checkpoints.notice.afterIncomplete', params: { notice: { key: 'checkpoints.notice.restoredForked', params: { turn: '3', n: '1' } } } })
+  assert.deepEqual(checkpointsForkNotice(3, { restored: 1, skipped: [{ path: 'a' }], afterIncomplete: true }),
+    { key: 'checkpoints.notice.afterIncomplete', params: { notice: { key: 'checkpoints.notice.partialForked', params: { turn: '3', n: '1', skipped: '1' } } } })
+  for (const [dictionary, text] of [
+    [CHECKPOINTS_ZH, '已恢复 1 个文件，并从第 3 轮之前分叉，原会话保留。恢复后的状态没有完整记录，之后撤销可能会覆盖恢复后的改动。'],
+    [CHECKPOINTS_EN, 'Restored 1 files and forked from before turn 3. The original session is kept. The post-restore state was not fully recorded, so undoing later may overwrite changes made after the restore.'],
+  ]) {
+    const { deps, calls } = taskDeps({ restore: { ok: true, restored: 1, skipped: [], afterIncomplete: true } })
+    deps.fork.t = translatorOf(dictionary)
+    await runCheckpointsTask('both', TASK, deps, () => {})
+    assert.deepEqual(calls.notices, [['actx', 'info', text]])
+  }
 })
 
 test('chore#106 中英文词条一一对应，占位符一样', () => {
