@@ -12,12 +12,12 @@ DeepSeek Harness（DSH）桌面端的工作台插件，提供任务清单、改�
 
 ## 安装
 
-目前尚未发布到 npm。到 [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) 下载 tgz，保存到本机后，在 DSH「插件」页选择「添加插件」，输入该文件的**绝对路径**，例如 `/absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz`。
+目前尚未发布到 npm。到 [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) 下载 tgz，保存到本机后，在 DSH「插件」页选择「添加插件」，输入该文件的**绝对路径**，例如 `/absolute/path/miint-sunny-dsh-workbench-0.2.2.tgz`。
 
 也可以完全退出 DSH 后，用 App 自带的 `dsh` 安装到指定 profile；以下示例使用 `desktop`：
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz
+dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.2.tgz
 ```
 
 以后发布到 npm 后，在同一入口输入 `@miint-sunny/dsh-workbench`，或执行：
@@ -96,7 +96,7 @@ dsh plugin --profile desktop add @miint-sunny/dsh-workbench
 - **放行规则**：为简单 bash 命令保存经过确认的项目、目录、可执行文件和参数规则；管道、重定向和展开不适用，DSH 自动审查仍然执行。
 - **工作区信任**：为支持的 HTML 预览控制是否读取工作区本地资源；默认使用静态预览。信任记录可在设置中撤销。
 - **系统通知与防休眠**：后台会话完成或等待操作时发送通知；工作期间保持 Mac 唤醒，默认只在接通电源时启用。
-- **切换 Agent 预设**。会话开始以后，可在会话顶栏的 Agent 预设标签上切换标准模式、代码模式与全开模式。切换前先确认：显示工具增减、系统提示词变化和下一次请求预计未命中的 token 数，可先执行 `/compact`。只有空闲且没有待答问题、审批、计划审阅或排队输入的根会话才可切换。切换后下一次请求就用新预设，重启、重放和分叉以后也是新预设。空白会话照旧用顶栏的官方选择器。
+- **切换 Agent 预设**。会话开始以后，可在会话顶栏的 Agent 预设标签上切换标准模式、代码模式与全开模式。切换前先确认：显示工具增减、系统提示词变化和下一次请求预计未命中的 token 数，可先执行 `/compact`。代码模式里收起来按需加载的工具单独列出，不算移除。只有空闲且没有待答问题、审批、计划审阅或排队输入的根会话才可切换。切换后下一次请求就用新预设，重启、重放和分叉以后也是新预设。空白会话照旧用顶栏的官方选择器。
 - **工具按需出现**：代码模式先加载常用工具，其余工具由模型检索后选入。小功能单装包默认停用此行。
 - **设置页图标**：为养鱼（dsh-bili-whale）和订阅（dsh-plugin-subscriptions）的设置页补上图标，换掉默认的齿轮；这两个插件自己提供图标时，使用它们的。
 - **工作区文件夹和权限**：在侧边栏工作区的右键菜单打开「工作区设置…」，可以改名、添加子文件夹和外部文件夹。子文件夹单独成为工作区，该工作区的会话默认不能写主文件夹，可设为可写；外部文件夹在「工作区内修改」权限下和主文件夹一样可写。主文件夹那一行的「更换文件夹…」把工作区迁移到新文件夹，或并入那里已有的工作区：会话、分叉会话、子智能体会话和工作台的检查点、项目记忆、工作区信任设置一起迁移。迁移需要退出 DSH，完成后自动重新打开；迁移前自动备份，可在重新打开后的提示或工作区设置里撤销。

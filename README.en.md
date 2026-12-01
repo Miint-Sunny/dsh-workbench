@@ -12,12 +12,12 @@ A workbench plugin for the DeepSeek Harness (DSH) desktop app, with tasks, chang
 
 ## Installation
 
-The package is not published to npm yet. Download the tgz from [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) and save it locally, then open Plugins → Add plugin in DSH and enter its **absolute path**, for example `/absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz`.
+The package is not published to npm yet. Download the tgz from [GitHub Releases](https://github.com/Miint-Sunny/dsh-workbench/releases) and save it locally, then open Plugins → Add plugin in DSH and enter its **absolute path**, for example `/absolute/path/miint-sunny-dsh-workbench-0.2.2.tgz`.
 
 Alternatively, fully quit DSH and use the App-bundled `dsh` command for your profile. These examples use `desktop`:
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.1.tgz
+dsh plugin --profile desktop add /absolute/path/miint-sunny-dsh-workbench-0.2.2.tgz
 ```
 
 After npm publication, enter `@miint-sunny/dsh-workbench` in the same dialog, or run:
@@ -96,7 +96,7 @@ Install, update and remove a smaller package in the same way, using its package 
 - **Approval rules**: save confirmed project, directory, executable and argument rules for simple bash commands. Pipes, redirections and expansions are excluded; DSH automatic review still runs.
 - **Workspace trust**: control local resource access in supported HTML previews. Static preview is the default, and trust can be revoked in Settings.
 - **Notifications and keep awake**: notify when background sessions finish or require action. Keep the Mac awake while work runs; AC power is required by default.
-- **Switch agent preset**. After a session starts, switch between Standard, Code and Full modes from the agent preset label in the session header. A confirmation first shows the tool and system prompt changes and the estimated uncached tokens of the next request, with an option to run `/compact` first. Only an idle root session with no queued input, approvals, plan reviews or questions awaiting a response can switch. The next request uses the new preset, and it stays in effect after a restart, a replay or a fork. Blank sessions keep using the official selector in the header.
+- **Switch agent preset**. After a session starts, switch between Standard, Code and Full modes from the agent preset label in the session header. A confirmation first shows the tool and system prompt changes and the estimated uncached tokens of the next request, with an option to run `/compact` first. Tools that Code mode loads on demand are listed separately, not as removed. Only an idle root session with no queued input, approvals, plan reviews or questions awaiting a response can switch. The next request uses the new preset, and it stays in effect after a restart, a replay or a fork. Blank sessions keep using the official selector in the header.
 - **On-demand tools**: Code mode starts with common tools and lets the model find others as needed. This row is disabled by default in the Essentials package.
 - **Settings page icons**: add icons for the settings pages of dsh-bili-whale and dsh-plugin-subscriptions in place of the default gear. When those plugins provide their own icons, theirs are used.
 - **Workspace folders and permissions**: open Workspace settings… from the workspace menu in the sidebar to rename the workspace and add subfolders and external folders. A subfolder becomes a separate workspace whose sessions cannot write the main folder unless it is set to writable; under the Workspace Write permission, external folders are writable like the main folder. Change folder… on the main folder row moves the workspace to a new folder, or merges it into the workspace already there: sessions, forks, subagent sessions, and the workbench checkpoints, project memory and workspace trust settings move along. Moving requires quitting DSH, which reopens when the move finishes; a backup is made first, and the move can be undone from the notice shown after reopening or from Workspace settings.

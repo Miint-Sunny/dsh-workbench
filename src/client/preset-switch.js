@@ -20,7 +20,7 @@
  * 在 ui.modalSelector 里，也在 next-step.js 的 OPEN_OVERLAYS 里），开着时 ⌘↵ 不执行「推荐的下一步」。
  */
 import { mountModuleStyle } from './style.js'
-import { PRESET_SWITCH_ROUTE, presetSwitchAfterStale, presetSwitchErrorText, presetSwitchLabelKind, presetSwitchMenuEntries, presetSwitchMenuOf, presetSwitchNameOf, presetSwitchPreviewOf, presetSwitchPromptText, presetSwitchSteps, presetSwitchToolsText, presetSwitchTokens } from './preset-switch-model.js'
+import { PRESET_SWITCH_ROUTE, presetSwitchAfterStale, presetSwitchErrorText, presetSwitchLabelKind, presetSwitchMenuEntries, presetSwitchMenuOf, presetSwitchNameOf, presetSwitchPreviewOf, presetSwitchPromptText, presetSwitchSteps, presetSwitchToolGroups, presetSwitchToolsSummary, presetSwitchTokens } from './preset-switch-model.js'
 
 export const PRESET_SWITCH_INJECT = ['slots', 'locale', 'remote.agentPresets']
 
@@ -111,14 +111,10 @@ function PresetSwitchDialog({ t, flow, names, onCancel, onConfirm, onCompact }) 
   const [expanded, setExpanded] = useState(false)
   const { preview, phase } = flow
   const progress = phase === 'compacting' || phase === 'switching'
-  const [toolsKey, toolsParams] = presetSwitchToolsText(preview.tools)
-  const toolCount = preview.tools === null ? 0 : preview.tools.added.length + preview.tools.removed.length
+  const toolGroups = preview.tools === null ? [] : presetSwitchToolGroups(preview.tools)
   const separator = t('pswitch.confirm.listSeparator')
-  const toolNames = expanded && preview.tools !== null
-    ? [
-      preview.tools.added.length > 0 ? h('span', { key: 'added', className: 'dwb-pswitch-names' }, t('pswitch.confirm.toolsAddedNames', { names: preview.tools.added.join(separator) })) : null,
-      preview.tools.removed.length > 0 ? h('span', { key: 'removed', className: 'dwb-pswitch-names' }, t('pswitch.confirm.toolsRemovedNames', { names: preview.tools.removed.join(separator) })) : null,
-    ]
+  const toolNames = expanded
+    ? toolGroups.map(group => h('span', { key: group.id, className: 'dwb-pswitch-names' }, t(group.namesKey, { names: group.names.join(separator) })))
     : null
   const primary = phase === 'compacting' ? t('pswitch.confirm.compacting')
     : phase === 'switching' ? t('pswitch.confirm.switching')
@@ -142,8 +138,8 @@ function PresetSwitchDialog({ t, flow, names, onCancel, onConfirm, onCompact }) 
   h('dl', { className: 'dwb-pswitch-rows' },
     h('dt', null, t('pswitch.confirm.tools')),
     h('dd', null,
-      h('span', null, t(toolsKey, toolsParams)),
-      toolCount > 0
+      h('span', null, presetSwitchToolsSummary(preview.tools, t)),
+      toolGroups.length > 0
         ? h('button', { type: 'button', className: 'dwb-pswitch-more', 'aria-expanded': expanded, onClick: () => setExpanded(value => !value) },
           t(expanded ? 'pswitch.confirm.collapse' : 'pswitch.confirm.expand'))
         : null,

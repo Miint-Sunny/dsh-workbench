@@ -5,8 +5,8 @@
  * 和宿主的约定（宿主由这一行的 lib/preset-switch*.js 实现）：
  * - GET  api/dsh-workbench.preset-switch?sessionId=        → { ok, value: { current, switchable, targets: [{ id, name, description }] } }
  * - GET  api/dsh-workbench.preset-switch/preview?sessionId=&agentPreset=
- *        → { ok, value: { changes, tools: { added, removed }, systemPrompt, uncachedTokens, compactSuggested, runningSubagents } }，
- *          算不出来的字段是 null；
+ *        → { ok, value: { changes, tools: { added, removed, onDemand, direct }, systemPrompt, uncachedTokens, compactSuggested, runningSubagents } }，
+ *          算不出来的字段是 null；onDemand 是目标预设还有、但收起来按需加载的工具，direct 是原来按需加载、切换后直接可用的工具；
  * - POST api/dsh-workbench.preset-switch { sessionId, agentPreset, step: 'compact' | 'switch', expectedFrom }
  *        → { ok: true } 或 { ok: false, error: { code, current } }。expectedFrom 是用户这次看到的预览里的 from（防旧预览：
  *        同一个会话开在两个窗口里、别的窗口先切了的时候，宿主回 stale-preview，网页按新预览重走一遍）。
@@ -17,6 +17,14 @@ export const PRESET_SWITCH_ROUTE = 'api/dsh-workbench.preset-switch'
 
 /** 内置预设的名字在官方词典（settings.agentPreset）里的键，照 dsh-agent-preset-registry/display 的 BUILT_IN_PRESET_KEYS。 */
 const PRESET_SWITCH_BUILTIN_NAMES = { standard: 'presetStandardName', ptc: 'presetPtcName', minimal: 'presetMinimalName', cordis: 'presetCordisName' }
+
+/** 工具变化的四类：宿主预览里的字段名、个数的词典键、名字的词典键。确认框照这个顺序列。 */
+const PRESET_SWITCH_TOOL_GROUPS = [
+  ['added', 'pswitch.confirm.toolsAdded', 'pswitch.confirm.toolsAddedNames'],
+  ['direct', 'pswitch.confirm.toolsDirect', 'pswitch.confirm.toolsDirectNames'],
+  ['onDemand', 'pswitch.confirm.toolsOnDemand', 'pswitch.confirm.toolsOnDemandNames'],
+  ['removed', 'pswitch.confirm.toolsRemoved', 'pswitch.confirm.toolsRemovedNames'],
+]
 
 /** 系统提示词怎么变：宿主给的三种值各对应一句。 */
 const PRESET_SWITCH_PROMPTS = { unchanged: 'pswitch.confirm.unchanged', replaced: 'pswitch.confirm.prompt.replaced', appended: 'pswitch.confirm.prompt.appended' }
@@ -85,19 +93,18 @@ export function presetSwitchMenuEntries({ targets, busy, busyText, label }) {
 /**
  * 宿主预览的回答。取不到预览时按「都算不出来」处理：照样弹确认框，各栏写「无法估算」。
  * @param {unknown} body 回答的 JSON（取不到时 undefined）。
- * @returns {{available: boolean, from: string | null, changes: boolean, tools: {added: string[], removed: string[]} | null, systemPrompt: 'unchanged' | 'replaced' | 'appended' | null, uncachedTokens: number | null, compactSuggested: boolean, runningSubagents: number | null}} 预览；available 是取到了宿主的预览，from 是预览时会话实际的预设，runningSubagents 是 null 时数不清。
+ * @returns {{available: boolean, from: string | null, changes: boolean, tools: {added: string[], removed: string[], onDemand: string[], direct: string[]} | null, systemPrompt: 'unchanged' | 'replaced' | 'appended' | null, uncachedTokens: number | null, compactSuggested: boolean, runningSubagents: number | null}} 预览；available 是取到了宿主的预览，from 是预览时会话实际的预设，runningSubagents 是 null 时数不清。
  */
 export function presetSwitchPreviewOf(body) {
   const available = body !== null && typeof body === 'object' && body.ok === true && body.value !== null && typeof body.value === 'object'
   const value = available ? body.value : {}
   const names = list => (Array.isArray(list) ? list.filter(name => typeof name === 'string') : null)
-  const added = names(value.tools?.added)
-  const removed = names(value.tools?.removed)
+  const lists = PRESET_SWITCH_TOOL_GROUPS.map(([id]) => [id, names(value.tools?.[id])])
   return {
     available,
     from: typeof value.from === 'string' && value.from !== '' ? value.from : null,
     changes: value.changes !== false,
-    tools: added === null || removed === null ? null : { added, removed },
+    tools: lists.some(([, list]) => list === null) ? null : Object.fromEntries(lists),
     systemPrompt: Object.hasOwn(PRESET_SWITCH_PROMPTS, value.systemPrompt ?? '') ? value.systemPrompt : null,
     uncachedTokens: Number.isFinite(value.uncachedTokens) && value.uncachedTokens >= 0 ? Math.round(value.uncachedTokens) : null,
     compactSuggested: value.compactSuggested === true,
@@ -106,18 +113,28 @@ export function presetSwitchPreviewOf(body) {
 }
 
 /**
- * 「工具」一栏：增加、移除各几个（照 DSH 的「新增 {added} 个，移除 {removed} 个」）。
- * @param {{added: string[], removed: string[]} | null} tools 预览的工具增减；null 是算不出来。
- * @returns {[string, object?]} 词典键和参数。
+ * 「工具」一栏有变化的几类，按新增、改为直接可用、改为按需加载、移除的顺序，只留有工具的。
+ * 新增、移除照 DSH 的工具更新；直接可用、按需加载照代码模式的说明。
+ * @param {{added: string[], removed: string[], onDemand: string[], direct: string[]}} tools 预览的工具变化。
+ * @returns {{id: string, names: string[], countKey: string, namesKey: string}[]} 各类的工具名、个数和名字的词典键。
  */
-export function presetSwitchToolsText(tools) {
-  if (tools === null) return ['pswitch.confirm.unknown']
-  const added = tools.added.length
-  const removed = tools.removed.length
-  if (added > 0 && removed > 0) return ['pswitch.confirm.toolsChanged', { added, removed }]
-  if (added > 0) return ['pswitch.confirm.toolsAdded', { count: added }]
-  if (removed > 0) return ['pswitch.confirm.toolsRemoved', { count: removed }]
-  return ['pswitch.confirm.unchanged']
+export function presetSwitchToolGroups(tools) {
+  return PRESET_SWITCH_TOOL_GROUPS
+    .filter(([id]) => tools[id].length > 0)
+    .map(([id, countKey, namesKey]) => ({ id, names: tools[id], countKey, namesKey }))
+}
+
+/**
+ * 「工具」一栏的一行字：各类的个数用逗号连起来，比如「新增 2 个，14 个改为按需加载」。
+ * @param {{added: string[], removed: string[], onDemand: string[], direct: string[]} | null} tools 预览的工具变化；null 是算不出来。
+ * @param {(key: string, params?: object) => string} t 词典。
+ * @returns {string} 这一行字。
+ */
+export function presetSwitchToolsSummary(tools, t) {
+  if (tools === null) return t('pswitch.confirm.unknown')
+  const groups = presetSwitchToolGroups(tools)
+  if (groups.length === 0) return t('pswitch.confirm.unchanged')
+  return groups.map(group => t(group.countKey, { count: group.names.length })).join(t('pswitch.confirm.toolsSeparator'))
 }
 
 /**

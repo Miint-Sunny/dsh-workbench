@@ -18,12 +18,13 @@ const TARGETS = [
   { id: FULL, name: '全开模式', description: '标准模式的工具，所有工具定义从一开始加载。' },
 ]
 const MENU = { ok: true, value: { current: 'standard', switchable: true, targets: TARGETS } }
-const REMOVED = ['plugin_manager', 'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']
+/** 标准模式里直接可用、代码模式里收起来按需加载的工具。 */
+const ON_DEMAND = ['plugin_manager', 'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']
 const PREVIEW = {
   ok: true,
   value: {
     from: 'standard', to: CODING, changes: true,
-    tools: { added: ['workbench_discover_tools'], removed: REMOVED },
+    tools: { added: ['workbench_discover_tools'], removed: [], onDemand: ON_DEMAND, direct: [] },
     systemPrompt: 'unchanged', uncachedTokens: 118000, compactSuggested: true, runningSubagents: 2,
   },
 }
@@ -296,7 +297,7 @@ test('菜单：选当前这一项什么都不做', async () => {
 // ---------- 选了别的预设 ----------
 
 test('工具和系统提示词都没有变化（changes 为 false）时不弹框，直接切换', async () => {
-  const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, to: FULL, changes: false, tools: { added: [], removed: [] } } } })
+  const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, to: FULL, changes: false, tools: { added: [], removed: [], onDemand: [], direct: [] } } } })
   await view.mount()
   await view.open()
   await view.choose(FULL)
@@ -309,7 +310,7 @@ test('工具和系统提示词都没有变化（changes 为 false）时不弹框
 })
 
 test('直接切换失败时打开确认框，写出错误，按钮是「重试」', async () => {
-  const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, to: FULL, changes: false, tools: { added: [], removed: [] } } } })
+  const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, to: FULL, changes: false, tools: { added: [], removed: [], onDemand: [], direct: [] } } } })
   await view.mount()
   await view.open()
   await view.choose(FULL)
@@ -333,7 +334,8 @@ test('确认框：标题、说明、工具（可展开名字）、系统提示�
   assert.equal(dialog.props.title, 'pswitch.confirm.title{"name":"代码模式"}')
   assert.equal(dialog.props.description, 'pswitch.confirm.description')
   const text = textOf(dialog)
-  assert.match(view.row('pswitch.confirm.tools'), /^pswitch\.confirm\.toolsChanged\{"added":1,"removed":5\}/)
+  assert.match(view.row('pswitch.confirm.tools'), /^pswitch\.confirm\.toolsAdded\{"count":1\}pswitch\.confirm\.toolsSeparatorpswitch\.confirm\.toolsOnDemand\{"count":5\}/)
+  assert.doesNotMatch(view.row('pswitch.confirm.tools'), /toolsRemoved/, '收起来按需加载的工具不算移除')
   assert.equal(view.row('pswitch.confirm.systemPrompt'), 'pswitch.confirm.unchanged')
   assert.equal(view.row('pswitch.confirm.cacheMiss'), 'pswitch.confirm.tokens{"tokens":"pswitch.number.thousand{\\"value\\":\\"118\\"}"}')
   assert.match(text, /pswitch\.confirm\.compactHint/)
@@ -350,7 +352,8 @@ test('确认框：标题、说明、工具（可展开名字）、系统提示�
   await view.react.settle()
   const expanded = textOf(view.dialog())
   assert.match(expanded, /pswitch\.confirm\.toolsAddedNames\{"names":"workbench_discover_tools"\}/)
-  assert.match(expanded, /pswitch\.confirm\.toolsRemovedNames\{"names":"plugin_manager、schedule_create、schedule_edit、schedule_list、schedule_view"\}/)
+  assert.match(expanded, /pswitch\.confirm\.toolsOnDemandNames\{"names":"plugin_manager、schedule_create、schedule_edit、schedule_list、schedule_view"\}/)
+  assert.doesNotMatch(expanded, /toolsRemovedNames/)
   view.react.fire(view.react.one(node => node.type === 'button' && textOf(node) === 'pswitch.confirm.collapse', '「收起」'), 'onClick')
   await view.react.settle()
   assert.doesNotMatch(textOf(view.dialog()), /workbench_discover_tools/)
@@ -358,9 +361,9 @@ test('确认框：标题、说明、工具（可展开名字）、系统提示�
 
 test('确认框：系统提示词三种写法；只增或只减工具；没有子智能体时不写那一行；没建议压缩时不勾', async () => {
   const cases = [
-    [{ systemPrompt: 'replaced', tools: { added: ['a'], removed: [] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.replaced', 'pswitch.confirm.toolsAdded{"count":1}pswitch.confirm.expand'],
-    [{ systemPrompt: 'appended', tools: { added: [], removed: ['b', 'c'] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.appended', 'pswitch.confirm.toolsRemoved{"count":2}pswitch.confirm.expand'],
-    [{ systemPrompt: 'appended', tools: { added: [], removed: [] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.appended', 'pswitch.confirm.unchanged'],
+    [{ systemPrompt: 'replaced', tools: { added: ['a'], removed: [], onDemand: [], direct: [] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.replaced', 'pswitch.confirm.toolsAdded{"count":1}pswitch.confirm.expand'],
+    [{ systemPrompt: 'appended', tools: { added: [], removed: ['b', 'c'], onDemand: [], direct: [] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.appended', 'pswitch.confirm.toolsRemoved{"count":2}pswitch.confirm.expand'],
+    [{ systemPrompt: 'appended', tools: { added: [], removed: [], onDemand: [], direct: [] }, runningSubagents: 0, compactSuggested: false }, 'pswitch.confirm.prompt.appended', 'pswitch.confirm.unchanged'],
   ]
   for (const [patch, prompt, tools] of cases) {
     const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, uncachedTokens: 14000, ...patch } } })
@@ -373,6 +376,32 @@ test('确认框：系统提示词三种写法；只增或只减工具；没有�
     assert.doesNotMatch(textOf(view.dialog()), /pswitch\.confirm\.subagents/)
     assert.equal(view.checkbox().props.checked, false)
   }
+})
+
+test('确认框：四类按新增、改为直接可用、改为按需加载、移除排，展开后各一行；宿主少给一类时写「无法估算」，不把按需加载写成移除', async () => {
+  const tools = { added: ['lsp'], direct: ['x_search'], onDemand: ['image_generate', 'session_trace'], removed: ['old_tool'] }
+  const view = setup({ preview: { ok: true, value: { ...PREVIEW.value, tools } } })
+  await view.mount()
+  await view.open()
+  await view.choose(CODING)
+  assert.equal(view.row('pswitch.confirm.tools'), [
+    'pswitch.confirm.toolsAdded{"count":1}', 'pswitch.confirm.toolsDirect{"count":1}',
+    'pswitch.confirm.toolsOnDemand{"count":2}', 'pswitch.confirm.toolsRemoved{"count":1}',
+  ].join('pswitch.confirm.toolsSeparator') + 'pswitch.confirm.expand')
+  view.react.fire(view.react.one(node => node.type === 'button' && textOf(node) === 'pswitch.confirm.expand', '「展开」'), 'onClick')
+  await view.react.settle()
+  const expanded = textOf(view.dialog())
+  const at = [
+    'toolsAddedNames{"names":"lsp"}', 'toolsDirectNames{"names":"x_search"}',
+    'toolsOnDemandNames{"names":"image_generate、session_trace"}', 'toolsRemovedNames{"names":"old_tool"}',
+  ].map(part => expanded.indexOf(part))
+  assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), expanded)
+
+  const old = setup({ preview: { ok: true, value: { ...PREVIEW.value, tools: { added: ['lsp'], removed: ['image_generate'] } } } })
+  await old.mount()
+  await old.open()
+  await old.choose(CODING)
+  assert.equal(old.row('pswitch.confirm.tools'), 'pswitch.confirm.unknown')
 })
 
 test('确认框：宿主算不出来的字段（null）写「无法估算」，子智能体不写个数，仍然可以切换；取不到预览时同样处理', async () => {
@@ -540,7 +569,7 @@ test('错误：压缩成功、切换失败时压缩不重做，重试只发 swit
 // ---------- 防旧预览（接口.md「第二次补充」）：别的窗口先切了，宿主回 stale-preview ----------
 
 /** 别的窗口把会话切成了全开模式以后，从全开模式到代码模式的预览。 */
-const FROM_FULL = { ok: true, value: { from: FULL, to: CODING, changes: true, tools: { added: ['workbench_discover_tools'], removed: ['plugin_manager'] }, systemPrompt: 'replaced', uncachedTokens: 200000, compactSuggested: true, runningSubagents: 0 } }
+const FROM_FULL = { ok: true, value: { from: FULL, to: CODING, changes: true, tools: { added: ['workbench_discover_tools'], removed: [], onDemand: ['plugin_manager'], direct: [] }, systemPrompt: 'replaced', uncachedTokens: 200000, compactSuggested: true, runningSubagents: 0 } }
 const STALE = { ok: false, error: { code: 'stale-preview', current: FULL } }
 const previews = view => view.host.gets('/api/dsh-workbench.preset-switch/preview')
 
@@ -636,7 +665,7 @@ test('防旧预览：没有用户操作、连着第二次 stale-preview 时改�
 test('防旧预览：会话已经是目标预设（别的窗口切到了同一个）时关框，不再发 switch', async () => {
   const view = setup()
   await confirmWith(view, { compact: false })
-  view.host.preview = { ok: true, value: { from: CODING, to: CODING, changes: false, tools: { added: [], removed: [] }, systemPrompt: 'unchanged', uncachedTokens: 0, compactSuggested: false, runningSubagents: 0 } }
+  view.host.preview = { ok: true, value: { from: CODING, to: CODING, changes: false, tools: { added: [], removed: [], onDemand: [], direct: [] }, systemPrompt: 'unchanged', uncachedTokens: 0, compactSuggested: false, runningSubagents: 0 } }
   const before = view.host.gets('/api/dsh-workbench.preset-switch').length
   await view.answer(0, { ok: false, error: { code: 'stale-preview', current: CODING } })
   assert.equal(view.modal().length, 0)

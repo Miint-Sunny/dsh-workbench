@@ -1,6 +1,6 @@
 /**
  * 切换 Agent 预设（feat#162）的中英文词典。能用 DSH 原有叫法的照 DSH（dsh-terms 查过）：
- * 新增／移除 {count} 个、新增：{names}、移除：{names}（ui-chat 的工具更新）；正在压缩上下文…（ui-trajectory）；
+ * 新增／移除 {count} 个、新增：{names}、移除：{names}（ui-chat 的工具更新）；直接可用、按需加载（工作台自己的代码模式说明）；正在压缩上下文…（ui-trajectory）；
  * 缓存未命中、系统提示词、子智能体、展开、收起、取消、重试、关闭；{value}K、{value}M（ui-subagent tokens.*）；
  * 确认框照「确认启用完全权限？」：标题是问句，按钮是「取消」和动作本身；无障碍名照「访问模式，当前：{name}」。
  * DSH 没有的写进 ui-guard.json 的 allow.terms。
@@ -13,10 +13,14 @@ export const PRESETSWITCH_ZH = {
   'pswitch.confirm.description': '从下一次请求起生效，对话记录保留。',
   'pswitch.confirm.close': '关闭',
   'pswitch.confirm.tools': '工具',
-  'pswitch.confirm.toolsChanged': '新增 {added} 个，移除 {removed} 个',
+  'pswitch.confirm.toolsSeparator': '，',
   'pswitch.confirm.toolsAdded': '新增 {count} 个',
+  'pswitch.confirm.toolsDirect': '{count} 个改为直接可用',
+  'pswitch.confirm.toolsOnDemand': '{count} 个改为按需加载',
   'pswitch.confirm.toolsRemoved': '移除 {count} 个',
   'pswitch.confirm.toolsAddedNames': '新增：{names}',
+  'pswitch.confirm.toolsDirectNames': '改为直接可用：{names}',
+  'pswitch.confirm.toolsOnDemandNames': '改为按需加载：{names}',
   'pswitch.confirm.toolsRemovedNames': '移除：{names}',
   'pswitch.confirm.listSeparator': '、',
   'pswitch.confirm.expand': '展开',
@@ -53,10 +57,14 @@ export const PRESETSWITCH_EN = {
   'pswitch.confirm.description': 'Takes effect from the next request. The conversation is kept.',
   'pswitch.confirm.close': 'Close',
   'pswitch.confirm.tools': 'Tools',
-  'pswitch.confirm.toolsChanged': '{added} added, {removed} removed',
+  'pswitch.confirm.toolsSeparator': ', ',
   'pswitch.confirm.toolsAdded': '{count} added',
+  'pswitch.confirm.toolsDirect': '{count} now ready immediately',
+  'pswitch.confirm.toolsOnDemand': '{count} now load on demand',
   'pswitch.confirm.toolsRemoved': '{count} removed',
   'pswitch.confirm.toolsAddedNames': 'Added: {names}',
+  'pswitch.confirm.toolsDirectNames': 'Now ready immediately: {names}',
+  'pswitch.confirm.toolsOnDemandNames': 'Now load on demand: {names}',
   'pswitch.confirm.toolsRemovedNames': 'Removed: {names}',
   'pswitch.confirm.listSeparator': ', ',
   'pswitch.confirm.expand': 'Expand',

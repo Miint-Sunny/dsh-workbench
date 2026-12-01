@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { previewPresetSwitch } from '../lib/preset-switch-preview.js'
+import { registerDiscoveryPreview } from '../lib/tool-discovery-state.js'
 
 const schema = name => ({ name, description: name, parameters: { type: 'object' } })
 const source = 'standard', target = 'code'
@@ -101,18 +102,33 @@ test('assembles the two actual compositions in unpublished scopes, preserves sou
   const host = fixture()
   const value = await run(host)
   assert.deepEqual(value, { from: source, to: target, changes: true,
-    tools: { added: ['write'], removed: ['list'] }, systemPrompt: 'appended',
+    tools: { added: ['write'], removed: ['list'], onDemand: [], direct: [] }, systemPrompt: 'appended',
     uncachedTokens: 127, compactSuggested: true, runningSubagents: 1,
   })
   assert.deepEqual(host.held(), [0, 0, 0, 0])
   assert.equal(history[0].data.agentPreset, source)
 })
 
+test('tools the target keeps behind discovery are on demand, not removed', async () => {
+  const host = fixture(), assemble = host.ctx.systemPrompt.assemble
+  host.ctx.root = {}
+  host.ctx.systemPrompt.assemble = async input => {
+    const assembly = await assemble(input)
+    return input.agent.session.selection === target ? { ...assembly, tools: [schema('list'), ...assembly.tools] } : assembly
+  }
+  const dispose = registerDiscoveryPreview(host.ctx, (preset, _session, schemas) => (preset === target ? schemas.filter(tool => tool.name !== 'list') : schemas))
+  try {
+    const value = await run(host)
+    assert.deepEqual(value.tools, { added: ['write'], removed: [], onDemand: ['list'], direct: [] })
+  } finally { dispose() }
+  assert.deepEqual(host.held(), [0, 0, 0, 0])
+})
+
 test('a changed model cannot inherit the old route capability', async () => {
   const host = fixture()
   host.agent.session.requestContext = () => ({ ...route, model: 'other', systemPromptUpdate: 'in-history' })
   const value = await run(host)
-  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'] })
+  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'], onDemand: [], direct: [] })
   assert.equal(value.systemPrompt, null)
   assert.equal(value.changes, true)
   assert.equal(value.uncachedTokens, null)
@@ -133,7 +149,7 @@ test('a failed renderer keeps the tool comparison and releases admissions and re
   host.ctx.loader.internal.import = async id => id === '@deepseek-ai/dsh-system-prompt'
     ? { renderPrompt: () => { throw Error('unknown variable') } } : sdkImport(id)
   const value = await run(host)
-  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'] })
+  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'], onDemand: [], direct: [] })
   assert.equal(value.systemPrompt, null)
   assert.equal(value.uncachedTokens, null)
   assert.deepEqual(host.held(), [0, 0, 0, 0])
@@ -175,7 +191,7 @@ test('an unidentified Agent-owned prompt keeps tools visible but cannot waive co
   const host = fixture()
   host.agent.session.deriveMessages = () => [{ role: 'system', content: [{ type: 'text', text: 'old\n\nPrivate Agent-only section.' }] }]
   const value = await run(host)
-  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'] })
+  assert.deepEqual(value.tools, { added: ['write'], removed: ['list'], onDemand: [], direct: [] })
   assert.equal(value.changes, true)
   assert.equal(value.systemPrompt, null)
   assert.equal(value.uncachedTokens, null)
@@ -186,7 +202,7 @@ test('unavailable or unknown route metadata leaves independent tool changes inta
     const host = fixture()
     host.agent.session.requestContext = currentContext
     const value = await run(host)
-    assert.deepEqual(value.tools, { added: ['write'], removed: ['list'] })
+    assert.deepEqual(value.tools, { added: ['write'], removed: ['list'], onDemand: [], direct: [] })
     assert.equal(value.changes, true)
     assert.equal(value.systemPrompt, null)
     assert.equal(value.uncachedTokens, null)
@@ -204,7 +220,7 @@ test('a rewritten conversation since the last request does not promise an in-his
       { seq: 6, type: 'user/message', surfaceOp: { op: 'replace', startSeq: 2, endSeq: 4 }, data: {} }] }
   }
   const result = await run(host)
-  assert.deepEqual(result.tools, { added: ['write'], removed: ['list'] })
+  assert.deepEqual(result.tools, { added: ['write'], removed: ['list'], onDemand: [], direct: [] })
   assert.equal(result.changes, true)
   assert.equal(result.systemPrompt, null)
   assert.equal(result.uncachedTokens, null)
