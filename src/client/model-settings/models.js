@@ -1,4 +1,5 @@
 /** 模型目录的草稿、校验和路径操作；规则照 DSH 0.2.1-rc.5 内置模型页（MIT，见 NOTICE 和 README「第三方来源」）。 */
+import { withKnownCapabilities } from '../../../lib/model-settings/capabilities.js'
 
 const CAPACITY_PATTERN = /^(\d+(?:\.\d+)?)([km])?$/i
 const CAPACITY_SCALE = { k: 1_000, m: 1_000_000 }
@@ -186,19 +187,21 @@ export function pickCheckModel(ids, defaultModel) {
 }
 
 /**
- * 「获取可用模型」的候选写成一行，带上提供商公布的容量和输入类型。
- * @param {{ id: string, name?: string, contextWindow?: number, maxTokens?: number, inputModalities?: string[] }} candidate 候选。
+ * 「获取可用模型」的候选写成一行，带上提供商公布的容量和输入类型；目录外的模型再按能力数据（lib/model-settings/capabilities.js）补上缺的容量、输入类型和推理档位。
+ * @param {{ id: string, name?: string, contextWindow?: number, maxTokens?: number, inputModalities?: string[], origin?: string }} candidate 候选；origin 是 discovery.js mergeCandidates 标的来源。
  * @param {'pi-ai' | 'deepseek'} family 适配器家族，决定输入类型写在哪个字段。
  * @returns {Record<string, unknown>} 模型行。
  */
 export function adoptCandidate(candidate, family) {
-  return {
+  const row = {
     id: candidate.id,
     ...candidate.name === undefined ? {} : { name: candidate.name },
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
     ...candidate.inputModalities === undefined ? {} : { [inputField(family)]: [...candidate.inputModalities] },
   }
+  // 只有提供商公布、安装包目录里没有的模型（自定义地址的也是）按能力数据补上缺的字段（feat#290）；目录里的模型照目录。
+  return candidate.origin === 'provider' || candidate.origin === 'endpoint' ? withKnownCapabilities(row, family, inputField(family)) : row
 }
 
 /**

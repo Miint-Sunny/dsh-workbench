@@ -40,6 +40,7 @@ test('cordis.patch.yml 的行 id 都带 dsh-workbench 前缀', () => {
     'dsh-workbench-model-settings',
     'dsh-workbench-opencode-session',
     'dsh-workbench-session-title',
+    'dsh-workbench-busy',
   ])
   for (const id of ids) assert.match(id, /^dsh-workbench(-|$)/)
 })

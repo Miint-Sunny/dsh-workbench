@@ -118,7 +118,8 @@ test('builds seven standalone packages from every row and preserves disabled fla
 test('「设置」小包带模型设置和 OpenCode 会话 ID 两行、lib/model-settings 的全部宿主文件和网页部分；别的小包都没有', t => {
   const output = join(scratch(t), 'packs')
   const hosts = walk('lib/model-settings')
-  assert.equal(hosts.length, 8)
+  // feat#290 加了能力数据的两个文件（capabilities.js、capabilities-models-dev.js）。
+  assert.equal(hosts.length, 10)
   for (const { name, dir } of buildPacks({ output })) {
     const settings = name === '@miint-sunny/dsh-workbench-settings'
     const patch = readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')

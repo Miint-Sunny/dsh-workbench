@@ -189,6 +189,15 @@ export function usageCacheLifeMinutes(gaps) {
 }
 
 /**
+ * 额度用掉的百分比的文字：不足 100 时向下取整，没用尽就不显示 100%（99.5 写 99%）；用尽以后照常四舍五入。
+ * @param {number} percent 用掉的百分比。
+ * @returns {string} 例如 99%。
+ */
+export function usageQuotaPercent(percent) {
+  return `${percent >= 100 ? Math.round(percent) : Math.max(0, Math.floor(percent))}%`
+}
+
+/**
  * 额度重置时间，按本机时区：今天只写时分，别的日子带月日。
  * @param {string | undefined} iso ISO 8601 时间。
  * @param {number} [now] 现在的毫秒数。
@@ -352,18 +361,29 @@ export function usageSessionFinished(before, after) {
 export function usageCardToday(overview) {
   const value = key => overview.vitals.find(vital => vital.key === key)?.x ?? 0
   const verdict = usageVerdict(overview.vitals)
-  return { tokens: value('token'), requests: value('req'), cost: value('c'), bad: verdict.bad, serious: verdict.serious }
+  return {
+    tokens: value('token'), requests: value('req'), cost: value('c'), bad: verdict.bad, serious: verdict.serious,
+    hit: overview.vitals.find(vital => vital.key === 'hit')?.x ?? null,
+    anomalies: overview.vitals.filter(vital => vital.anomaly).map(vital => vital.key),
+    priceMissing: overview.todayInfo?.priceMissing ?? [],
+    baselineDays: overview.baselineDays ?? null,
+  }
 }
 
 /**
- * 卡片上一家额度一行，只写用得最多的那个窗口。
- * @param {Array<{id: string, name: string, windows: Array<{key: string, percent?: number}>}>} plans usageBalanceBlock 的 plans。
- * @returns {Array<{id: string, name: string, key: string, percent: number}>} 每家一行。
+ * 卡片上的额度：每家一行，写 5 小时和本周两个窗口（feat#289）。
+ * 两个窗口都没有（只有本月）的那一家不上卡片，本月只在用量主页显示。
+ * @param {Array<{id: string, name: string, windows: Array<{key: string, percent?: number, resetsAt?: string}>}>} plans usageBalanceBlock 的 plans。
+ * @returns {Array<{id: string, name: string, h5?: {percent: number, resetsAt?: string}, week?: {percent: number, resetsAt?: string}}>} 每家一行；没有的窗口不给。
  */
 export function usageCardPlans(plans) {
-  return plans.map(plan => {
-    const top = plan.windows.reduce((best, item) => ((item.percent ?? 0) > (best.percent ?? 0) ? item : best))
-    return { id: plan.id, name: plan.name, key: top.key, percent: top.percent ?? 0 }
+  return plans.flatMap((plan) => {
+    const pick = (key) => {
+      const item = plan.windows.find(window => window.key === key)
+      return item === undefined ? undefined : { percent: item.percent ?? 0, ...(item.resetsAt ? { resetsAt: item.resetsAt } : {}) }
+    }
+    const h5 = pick('5h'), week = pick('week')
+    return h5 === undefined && week === undefined ? [] : [{ id: plan.id, name: plan.name, ...(h5 ? { h5 } : {}), ...(week ? { week } : {}) }]
   })
 }
 

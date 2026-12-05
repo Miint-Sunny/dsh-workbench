@@ -105,6 +105,8 @@
       name: '@miint-sunny/dsh-workbench/opencode-session'
     - id: dsh-workbench-session-title
       name: '@miint-sunny/dsh-workbench/session-title'
+    - id: dsh-workbench-busy
+      name: '@miint-sunny/dsh-workbench/busy'
 # 标题服务同时只接受一个提供方。DSH 自带的首条起名（基础包里的 session-title-llm）等工作台的许可：会话标题这一行
 # （dsh-workbench-session-title）开着时收回许可，停用后交还，DSH 自带的起名随即回来。许可由守卫提供（lib/official-rows.js）。
 - id: session-title-llm

@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyRerun, forkAndResend, mergeRerunAvailability, placeRerunPopover, rerunTarget } from '../src/client/rerun.js'
+import { applyRerun, forkAndReplay, forkAndResend, mergeRerunAvailability, placeRerunPopover, rerunTarget } from '../src/client/rerun.js'
 
 // ---------- 假的 ChatSnapshot（照 rc.5 ChatSnapshot/TurnLocation/聊天节点的形状） ----------
 
@@ -85,28 +85,30 @@ test('rerunTarget: notFound when the turn, its start, the question or the text i
   assert.deepEqual(rerunTarget(blank, 'm1'), { ok: false, reason: 'notFound' })
 })
 
-test('rerunTarget: attachments when the question has non-text blocks, references or skills', () => {
+test('feat#299 rerunTarget: a question with non-text blocks, references or skills is replayed as queued, with no text to edit', () => {
+  const replayed = { ok: true, forkAtSeq: 4, text: undefined, replay: true }
+  const shape = ({ turn: _turn, ...rest }) => rest
   const withImage = snapshotOf([turnOf(1, { startSeq: 5, tailMessageId: 'm1' })], new Map([[1, ['u1']]]), new Map([
     ['u1', chatNode('user', { seq: 6, content: [{ type: 'text', text: '看这张图' }, { type: 'image', url: 'x' }] })],
   ]))
-  assert.deepEqual(rerunTarget(withImage, 'm1'), { ok: false, reason: 'attachments' })
+  assert.deepEqual(shape(rerunTarget(withImage, 'm1')), replayed)
   const withFile = snapshotOf([turnOf(1, { startSeq: 5, tailMessageId: 'm1' })], new Map([[1, ['u1']]]), new Map([
     ['u1', chatNode('user', { seq: 6, content: [{ type: 'file', name: 'a.pdf' }] })],
   ]))
-  assert.deepEqual(rerunTarget(withFile, 'm1'), { ok: false, reason: 'attachments' })
+  assert.deepEqual(shape(rerunTarget(withFile, 'm1')), replayed)
   const withReference = snapshotOf([turnOf(1, { startSeq: 5, tailMessageId: 'm1' })], new Map([[1, ['u1']]]), new Map([
     ['u1', chatNode('user', { seq: 6, content: [{ type: 'text', text: '改成这样' }], referenceLabels: ['src/a.ts'] })],
   ]))
-  assert.deepEqual(rerunTarget(withReference, 'm1'), { ok: false, reason: 'attachments' })
+  assert.deepEqual(shape(rerunTarget(withReference, 'm1')), replayed)
   const withSkill = snapshotOf([turnOf(1, { startSeq: 5, tailMessageId: 'm1' })], new Map([[1, ['u1']]]), new Map([
     ['u1', chatNode('user', { seq: 6, content: [{ type: 'text', text: '用这个技能' }], skillNames: ['ego-browser'] })],
   ]))
-  assert.deepEqual(rerunTarget(withSkill, 'm1'), { ok: false, reason: 'attachments' })
+  assert.deepEqual(shape(rerunTarget(withSkill, 'm1')), replayed)
   // 多个 text 块拼在一起，照样是纯文本提问
   const twoTexts = snapshotOf([turnOf(1, { startSeq: 5, tailMessageId: 'm1' })], new Map([[1, ['u1']]]), new Map([
     ['u1', chatNode('user', { seq: 6, content: [{ type: 'text', text: '第一段' }, { type: 'text', text: '第二段' }] })],
   ]))
-  assert.equal(rerunTarget(twoTexts, 'm1').text, '第一段第二段')
+  assert.deepEqual(shape(rerunTarget(twoTexts, 'm1')), { ok: true, forkAtSeq: 4, text: '第一段第二段', replay: false })
 })
 
 test('rerunTarget: steered when the turn has mid-turn messages or two questions', () => {
@@ -132,9 +134,9 @@ test('mergeRerunAvailability: turn reasons beat forking permission, which beats 
   assert.deepEqual(mergeRerunAvailability(ok, { running: true, forkAllowed: true }), { ok: false, reason: 'running' })
   assert.deepEqual(mergeRerunAvailability(ok, { running: true, forkAllowed: false }), { ok: false, reason: 'noFork' })
   assert.deepEqual(mergeRerunAvailability(ok, { running: false, forkAllowed: false }), { ok: false, reason: 'noFork' })
-  // 轮次本身的原因（插话、附件）等会话结束也救不了，先于环境原因报
+  // 轮次本身的原因（插话）等会话结束也救不了，先于环境原因报；原样重放的轮次照样受环境原因限制
   assert.deepEqual(mergeRerunAvailability({ ok: false, reason: 'steered' }, { running: true, forkAllowed: false }), { ok: false, reason: 'steered' })
-  assert.deepEqual(mergeRerunAvailability({ ok: false, reason: 'attachments' }, { running: true, forkAllowed: true }), { ok: false, reason: 'attachments' })
+  assert.deepEqual(mergeRerunAvailability({ ...ok, text: undefined, replay: true }, { running: true, forkAllowed: true }), { ok: false, reason: 'running' })
   assert.deepEqual(mergeRerunAvailability({ ok: false, reason: 'notFound' }, { running: false, forkAllowed: true }), { ok: false, reason: 'notFound' })
 })
 
@@ -149,7 +151,7 @@ const INHERITED_ORIGINAL = { 'next-turn': [{ id: 'q-original', source: { kind: '
  * （之前读出 undefined）；inboxWaitMs 是 forkAndResend 等它的最长毫秒数。
  */
 function rerunDeps(overrides = {}) {
-  const calls = { fork: [], using: [], open: [], prompts: [], drafts: [], notices: [], archive: [], warns: [], queueUpdates: [], order: [] }
+  const calls = { fork: [], using: [], open: [], prompts: [], drafts: [], notices: [], archive: [], warns: [], queueUpdates: [], replays: [], order: [] }
   const inboxListeners = new Set()
   let inboxValue = overrides.inboxDelayMs === undefined ? (overrides.inbox ?? { 'next-turn': [], 'next-step': [] }) : undefined
   if (overrides.inboxDelayMs !== undefined) {
@@ -209,6 +211,12 @@ function rerunDeps(overrides = {}) {
     titleOf: () => overrides.title,
     t: (key, params = {}) => `${key}${Object.keys(params).length === 0 ? '' : `:${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')}`}`,
     warn: message => { calls.warns.push(message) },
+    replay: async request => {
+      calls.replays.push(request)
+      calls.order.push('replay')
+      if (overrides.replayError !== undefined) throw overrides.replayError
+      return overrides.replayResult ?? { ok: true }
+    },
   }
   return { deps, calls }
 }
@@ -440,4 +448,43 @@ test('placeRerunPopover: a container narrower than the popover still keeps it in
   const tiny = placeRerunPopover(rect(0, 100, 10, 28), rect(0, 0, 10, 400), { height: 400 }, { height: 200 })
   assert.equal(tiny.width, 0)
   assert.ok(Number.isFinite(tiny.left) && Number.isFinite(tiny.top))
+})
+
+// ---------- forkAndReplay ----------
+
+const REPLAY_REQUEST = { sessionId: 'source-1', atSeq: 4, turn: 2, archiveOriginal: false }
+
+test('feat#299 forkAndReplay: forks, switches, asks the host to replay the inherited user message, never removes it or prompts', async () => {
+  const { deps, calls } = rerunDeps({
+    title: '看图',
+    inbox: { 'next-turn': [{ id: 's-1', source: { kind: 'system' } }, { id: 'q-original', source: { kind: 'user' } }], 'next-step': [] },
+  })
+  assert.deepEqual(await forkAndReplay(deps, REPLAY_REQUEST), { outcome: 'sent', childId: 'child-1' })
+  assert.deepEqual(calls.fork, [{ sessionId: 'source-1', atSeq: 4, increaseTitle: true }])
+  assert.deepEqual(calls.using, [{ id: 'child-1', options: { source: 'workbenchRerun' } }])
+  assert.deepEqual(calls.open, ['child-1'])
+  assert.deepEqual(calls.replays, [{ sessionId: 'child-1', messageId: 'q-original' }])
+  // 原提问留在队列里由宿主重放：不删排队消息，也不重发文字。
+  assert.deepEqual([calls.queueUpdates, calls.prompts], [[], []])
+  assert.deepEqual(calls.notices, [{ level: 'info', text: 'rerun.notice.forked:turn=2,title=看图' }])
+  const archiving = rerunDeps({ inbox: INHERITED_ORIGINAL })
+  await forkAndReplay(archiving.deps, { ...REPLAY_REQUEST, archiveOriginal: true })
+  assert.deepEqual(archiving.calls.archive, ['source-1'])
+})
+
+test('feat#299 forkAndReplay: without the inherited message, or when the host cannot replay, the child shows why and the original session stays', async () => {
+  const empty = rerunDeps()
+  assert.deepEqual(await forkAndReplay(empty.deps, REPLAY_REQUEST), { outcome: 'replay-failed', childId: 'child-1' })
+  assert.deepEqual(empty.calls.replays, [])
+  assert.deepEqual(empty.calls.notices, [{ level: 'error', text: 'rerun.notice.replayFailed:reason=rerun.replay.notQueued' }])
+  const busy = rerunDeps({ inbox: INHERITED_ORIGINAL, replayResult: { ok: false, reason: 'notIdle' } })
+  assert.equal((await forkAndReplay(busy.deps, REPLAY_REQUEST)).outcome, 'replay-failed')
+  assert.deepEqual(busy.calls.notices, [{ level: 'error', text: 'rerun.notice.replayFailed:reason=rerun.replay.notIdle' }])
+  const down = rerunDeps({ inbox: INHERITED_ORIGINAL, replayError: new Error('fetch failed') })
+  await forkAndReplay(down.deps, REPLAY_REQUEST)
+  assert.deepEqual(down.calls.notices, [{ level: 'error', text: 'rerun.notice.replayFailed:reason=fetch failed' }])
+  // 没有重放成功就不归档原会话。
+  const kept = rerunDeps({ inbox: INHERITED_ORIGINAL, replayResult: { ok: false, reason: 'notLoaded' } })
+  await forkAndReplay(kept.deps, { ...REPLAY_REQUEST, archiveOriginal: true })
+  assert.deepEqual(kept.calls.archive, [])
 })

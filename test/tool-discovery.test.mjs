@@ -324,8 +324,13 @@ test('a preview respects the target composition and session type and reports una
   const native = { modules: [] }
   const preview = (owner, scope) => previewDiscoverySchemas(ctx, codePreset, owner, definitions, scope)
   assert.equal(preview(session, { modules: [{ moduleName: '@deepseek-ai/dsh-tool-executor-ptc' }] }), definitions)
+  const topLevel = preview(session, native)
   for (const header of [{ origin: 'subagent' }, { parentSession: 'parent' }]) {
-    assert.equal(preview({ header }, native), definitions)
+    assert.deepEqual(preview({ header }, native), topLevel)
+  }
+  const off = await discoveryHost({ options: { subagents: false } })
+  for (const header of [{ origin: 'subagent' }, { parentSession: 'parent' }]) {
+    assert.equal(previewDiscoverySchemas(off.ctx, codePreset, { header }, off.definitions, native), off.definitions)
   }
   assert.equal(preview(session, undefined), null)
   assert.equal(previewDiscoverySchemas({ root: {} }, codePreset, session, definitions, native), definitions)
@@ -333,4 +338,26 @@ test('a preview respects the target composition and session type and reports una
   assert.equal(previewDiscoverySchemas(unavailable.ctx, codePreset, unavailable.agent.session, definitions, native), null)
   const result = preview(session, native)
   assert.match(result.find(tool => tool.name === DISCOVERY_TOOL).description, /Other hidden groups: Plugins, Schedules/)
+})
+
+test('subagents run the preset recorded at creation and get discovery unless subagents is off', async () => {
+  for (const header of [{ origin: 'subagent', parentSession: 'parent' }, { parentSession: 'parent' }]) {
+    const host = await discoveryHost({ preset: codePreset, header })
+    host.turn()
+    assert.deepEqual(host.names(), coding)
+    await host.disable()
+    const off = await discoveryHost({ preset: codePreset, header, options: { subagents: false } })
+    off.turn()
+    assert.deepEqual(off.names(), standard)
+    await off.disable()
+  }
+  const standardChild = await discoveryHost({ preset: 'standard', header: { origin: 'subagent', parentSession: 'parent' } })
+  standardChild.turn()
+  assert.deepEqual(standardChild.names(), standard, 'a child outside the configured presets keeps every tool')
+})
+
+test('subagents must be a boolean', () => {
+  assert.throws(() => discoveryConfig({ subagents: 'yes' }), /subagents must be a boolean/)
+  assert.equal(discoveryConfig({}).subagents, true)
+  assert.equal(discoveryConfig({ subagents: false }).subagents, false)
 })

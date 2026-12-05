@@ -1,7 +1,10 @@
 /** 模型设置（从 dsh-model-settings 的 test/feat190-logic.test.mjs 搬来，feat#217）。 feat#190：列表页和添加页合成一页两栏。这里测分类、常用的顺序、火山方舟的预设和搜索，页面本身在 feat190-client.test.mjs。 */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PRESETS, categoriesOf, entriesIn, pickerEntries, presetMatching, routeMeta, searchEntries } from '../src/client/model-settings/catalog.js'
+import { PRESETS, categoriesOf, entriesIn, pickerEntries, presetFamilyOf, presetMatching, routeMeta, searchEntries } from '../src/client/model-settings/catalog.js'
+
+/** 火山方舟的三种预设（PRESETS 是各家预设的合集，按 presetFamilyOf 筛出方舟的）。 */
+const ARK = PRESETS.filter(preset => presetFamilyOf(preset).id === 'ark')
 
 /** DSH 目录里的一行：目录里的路由、两条内置线路和手工声明的路由都用这个样子。 */
 const row = (provider, extra = {}) => ({ provider, configured: false, ...extra })
@@ -93,16 +96,17 @@ test('搜索 deepseek 找到两条内置线路和 pi-ai 的 DeepSeek；搜「方
 })
 
 test('火山方舟：三种是预先填好地址的自定义提供商，地址照方舟文档（2026-11-19 核对）', () => {
-  assert.deepEqual(PRESETS.map(preset => [preset.label, preset.baseURL, preset.route]), [
+  assert.deepEqual(ARK.map(preset => [preset.label, preset.baseURL, preset.route]), [
     ['Agent Plan', 'https://ark.cn-beijing.volces.com/api/plan/v3', 'ark-agent-plan'],
     ['Coding Plan', 'https://ark.cn-beijing.volces.com/api/coding/v3', 'ark-coding-plan'],
     ['API', 'https://ark.cn-beijing.volces.com/api/v3', 'ark'],
   ])
-  assert.deepEqual(PRESETS.map(preset => preset.api), ['openai-completions', 'openai-completions', 'openai-completions'])
-  assert.deepEqual(PRESETS.map(preset => preset.models), [['ark-code-latest'], ['ark-code-latest'], []])
-  assert.equal(PRESETS[0].keyUrl, 'https://ark.volcengine.com/region:cn-beijing/subscription/agent-plan')
-  assert.equal(PRESETS[1].keyUrl, 'https://ark.volcengine.com/region:cn-beijing/apikey')
-  assert.match(PRESETS[0].keyNote, /专属 API 密钥/)
+  assert.deepEqual(ARK.map(preset => preset.api), ['openai-completions', 'openai-completions', 'openai-completions'])
+  // feat#274 起模型写成模型行（能带容量）；方舟的还是只有 ID。
+  assert.deepEqual(ARK.map(preset => preset.models), [[{ id: 'ark-code-latest' }], [{ id: 'ark-code-latest' }], []])
+  assert.equal(ARK[0].keyUrl, 'https://ark.volcengine.com/region:cn-beijing/subscription/agent-plan')
+  assert.equal(ARK[1].keyUrl, 'https://ark.volcengine.com/region:cn-beijing/apikey')
+  assert.match(ARK[0].keyNote, /专属 API 密钥/)
 })
 
 test('火山方舟：自定义提供商的 API 地址和预设一样就算那一种已添加，打开它自己；不再单列成自定义条目', () => {

@@ -96,8 +96,8 @@ function FillStep({ app, snapshot, entry, route: opened, go }) {
 }
 
 /**
- * 自定义模型 API。协议默认自动，想手动指定才点「更改」。preset 是火山方舟的预设（catalog.js 的 PRESETS）：显示名称、Provider ID、API 地址和模型预先填好，
- * 顶上写成方舟的那一种，密钥框下给获取 API 密钥的链接和说明。
+ * 自定义模型 API。协议默认自动，想手动指定才点「更改」。preset 是一种预设（catalog.js 的 PRESETS）：显示名称、Provider ID、API 地址和模型行（连同容量、输入类型和推理等级）预先填好，
+ * 顶上写成那一家的那一种，密钥框下给获取 API 密钥的链接和说明。
  */
 function CustomStep({ app, snapshot, initialName, preset, go }) {
   const namespace = snapshot.namespaces.get('llm-pi-ai')
@@ -113,7 +113,8 @@ function CustomStep({ app, snapshot, initialName, preset, go }) {
   const [chosen, setChosen] = useState(undefined)
   const [detected, setDetected] = useState(undefined)
   const [keyDraft, setKeyDraft] = useState('')
-  const [models, setModels] = useState(() => (preset?.models ?? []).map(id => ({ id })))
+  // 预设的模型行是共用的常量：拷一份再编辑。
+  const [models, setModels] = useState(() => structuredClone(preset?.models ?? []))
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState(undefined)
   const [committed, setCommitted] = useState(false)
@@ -191,13 +192,13 @@ function CustomStep({ app, snapshot, initialName, preset, go }) {
   }
   const locked = busy || committed
   const presetMeta = preset === undefined ? undefined : routeMeta(preset.route, { displayName: preset.name, defaultBaseURL: preset.baseURL })
-  // 火山方舟预设：密钥那一栏最后写这一种要用哪种 API 密钥、去哪里获取，有没有共用还是单独的选择都写。
+  // 预设：密钥那一栏最后写这一种要用哪种 API 密钥、去哪里获取，有没有共用还是单独的选择都写。
   const presetKeyNote = preset?.keyNote === undefined ? null : h('p', { className: 'dms-hint' }, preset.keyNote)
   const presetKeyLink = preset?.keyUrl === undefined ? null : h('p', { className: 'dms-hint' }, h(ExternalLink, { href: preset.keyUrl }, app.t('keyGet')))
   return h(Fragment, null,
     h(Crumb, { label: app.t('back'), onClick: () => go({ page: 'list' }) }),
     presetMeta === undefined ? h('h2', { className: 'dms-title' }, app.t('customTitle'))
-      : h(HeadRow, { meta: presetMeta, name: PRESET_FAMILY.name, tags: [preset.label], domain: presetMeta.domain }),
+      : h(HeadRow, { meta: presetMeta, name: presetFamilyOf(preset).name, tags: [preset.label], domain: presetMeta.domain }),
     h(Field, { id: 'dms-custom-name', label: app.t('displayName') },
       h(TextInput, { id: 'dms-custom-name', value: name, placeholder: 'MOSS Pro', disabled: locked, onChange: editName, autoFocus: true })),
     h(Field, { id: 'dms-custom-route', label: app.t('routeId'), error: routeError,

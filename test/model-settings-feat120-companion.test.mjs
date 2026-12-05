@@ -852,3 +852,65 @@ test('fix#147 页面：Gemini API 的目录外模型只给 minimal、low、mediu
   assert.match(pageText(react), /modelReasoningNeedsLevel/)
   assert.equal(button(react, 'save').props.disabled, true)
 })
+
+// ---- feat#288：只走一种协议的提供商，目录外的模型也能设推理等级 ----
+/** 只走一种协议的目录：只有 kimi-k3，协议是 OpenAI Chat Completions。 */
+const SINGLE = { ok: true, mixed: false, keyRef: 'OPENCODE_GO_API_KEY', protocols: { 'openai-completions': INFO['openai-completions'] }, unusable: {}, models: [{ id: 'kimi-k3', api: 'openai-completions' }] }
+const singleOps = { async catalogProtocols() { return SINGLE }, async discoverModels() { return { kind: 'found', models: [{ id: 'kimi-k3', name: 'kimi-k3' }] } } }
+
+test('feat#288 页面：只走一种协议的提供商，目录外的模型在自己的模型列表里也能写推理等级；目录里的模型照旧不给控件', async (t0) => {
+  const providers = { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY', models: [{ id: 'kimi-k3' }, { id: 'minimax-m4' }] } }
+  const { react, calls } = open(t0, snapshotOf(providers), { schemaOps: levelSchema, ops: singleOps })
+  await react.settle()
+  await openRow(react, 'kimi-k3')
+  assert.equal(reasoningSwitch(react).length, 0)
+  await openRow(react, 'minimax-m4')
+  const toggle = reasoningSwitch(react)
+  assert.equal(toggle.length, 1)
+  toggle[0].props.onChange(true)
+  await react.settle()
+  const levels = () => react.all(node => node.type === 'select' && node.props['aria-label'] === 'modelReasoningLevel').map(node => node.props.value)
+  assert.deepEqual(levels(), ['off', 'low', 'medium', 'high'])
+  // MiniMax M4 的推理关不掉：去掉 off 这一行，档位表里就没有「关」。
+  react.all(node => node.type === 'ui.Button' && textOf(node) === 'modelReasoningRemove')[0].props.onClick()
+  await react.settle()
+  assert.deepEqual(levels(), ['low', 'medium', 'high'])
+  calls.length = 0
+  react.fire(button(react, 'save'), 'onClick')
+  await react.settle()
+  const write = calls.find(call => call[0] === 'write')[1]
+  const saved = write.find(op => op.path.join('.').startsWith('providers.opencode-go')).value
+  const models = Array.isArray(saved) ? saved : saved.models
+  assert.deepEqual(models.find(model => model.id === 'minimax-m4').reasoningEfforts, { low: 'low', medium: 'medium', high: 'high' })
+  assert.equal('reasoningEfforts' in models.find(model => model.id === 'kimi-k3'), false)
+})
+
+test('feat#288 页面：只写了 off 的目录外模型不让保存；协议混合的提供商自己的列表里仍不给控件', async (t0) => {
+  const providers = { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY', models: [{ id: 'kimi-k3' }, { id: 'minimax-m4' }] } }
+  const single = open(t0, snapshotOf(providers), { schemaOps: levelSchema, ops: singleOps })
+  await single.react.settle()
+  await openRow(single.react, 'minimax-m4')
+  reasoningSwitch(single.react)[0].props.onChange(true)
+  await single.react.settle()
+  // 留下 off，删掉其余三档。
+  for (let left = 3; left > 0; left--) {
+    single.react.all(node => node.type === 'ui.Button' && textOf(node) === 'modelReasoningRemove').at(-1).props.onClick()
+    await single.react.settle()
+  }
+  assert.match(pageText(single.react), /modelReasoningNeedsLevel/)
+  assert.equal(button(single.react, 'save').props.disabled, true)
+  single.react.unmount()
+  const mixed = open(t0, snapshotOf({ 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY', models: [{ id: 'kimi-k3' }] } }), { schemaOps: levelSchema })
+  await mixed.react.settle()
+  await openRow(mixed.react, 'kimi-k3')
+  assert.equal(reasoningSwitch(mixed.react).length, 0)
+})
+
+test('chore#295 页面：读不到目录的协议时，目录外的模型不给推理等级控件（不先放开全部档位）', async (t0) => {
+  const unknownOps = { async catalogProtocols() { return { ok: false, reason: 'noCatalog' } }, async discoverModels() { return { kind: 'found', models: [{ id: 'kimi-k3', name: 'kimi-k3' }] } } }
+  const providers = { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY', models: [{ id: 'kimi-k3' }, { id: 'minimax-m4' }] } }
+  const { react } = open(t0, snapshotOf(providers), { schemaOps: levelSchema, ops: unknownOps })
+  await react.settle()
+  await openRow(react, 'minimax-m4')
+  assert.equal(reasoningSwitch(react).length, 0)
+})

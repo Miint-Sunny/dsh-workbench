@@ -22,6 +22,8 @@ const USAGE_OVERVIEW_PATH = 'api/dsh-workbench.usage.overview'
 const USAGE_COST_PATH = 'api/dsh-workbench.usage.cost'
 const USAGE_QUOTA_PATH = 'api/dsh-workbench.quota.overview'
 const USAGE_QUOTA_HOT_PERCENT = 75
+/** 卡片上一行的悬停提示多久出现，和侧边栏收起时图标上的提示一样。 */
+const USAGE_CARD_TIP_DELAY_MS = 500
 const USAGE_QUOTA_LABELS = { '5h': 'usage.quota.5h', week: 'usage.quota.week', month: 'usage.quota.month' }
 const USAGE_VITAL_FORMAT = {
   token: usageTokens,
@@ -135,7 +137,7 @@ function UsageQuotaRow({ item }) {
   return h('div', { className: 'dwb-us-q' },
     h('span', { className: 'dwb-us-tr' }, labelKey === undefined ? (item.name ?? item.key) : t(labelKey)),
     h('span', { className: 'dwb-us-qb' }, h('i', { style: { width: `${Math.max(percent, 0.5).toFixed(1)}%`, background: hot ? 'var(--dwb-us-warn)' : 'var(--dwb-us-g1)' } })),
-    h('span', { className: `dwb-us-qv${hot ? ' hi' : ''}` }, `${percent.toFixed(0)}%`),
+    h('span', { className: `dwb-us-qv${hot ? ' hi' : ''}` }, usageQuotaPercent(percent)),
     h('span', { className: 'dwb-us-n' }, usageResetTime(item.resetsAt)))
 }
 
@@ -388,6 +390,18 @@ function UsageMissPanel({ data }) {
     })) : null)
 }
 
+/** 「按请求间隔的缓存命中」里的一行：命中率中位数的条、百分比和样本量。中位数高于 50% 的条用灰，其余用蓝。 */
+function UsageHitRow({ label, hit, added = false }) {
+  return h('div', { className: added ? 'dwb-us-gb added' : 'dwb-us-gb' },
+    h('span', { className: 'dwb-us-tr' }, label),
+    h('span', { className: 'dwb-us-gt' }, h('i', { style: {
+      width: `${hit.p50 == null ? 0 : Math.max(hit.p50, 0.6).toFixed(1)}%`,
+      background: hit.p50 > 50 ? 'var(--dwb-us-g1)' : 'var(--dwb-us-accent)',
+    } })),
+    h('span', { className: 'dwb-us-n' }, hit.p50 == null ? '—' : `${hit.p50.toFixed(0)}%`),
+    h('span', { className: 'dwb-us-n dwb-us-cap' }, `n = ${hit.n}`))
+}
+
 function UsageGapsPanel({ data }) {
   const t = usageT
   const life = usageCacheLifeMinutes(data.gaps)
@@ -397,16 +411,14 @@ function UsageGapsPanel({ data }) {
     if (label.kind === 'range') return t('usage.gaps.range', { a: label.a, b: label.b, unit })
     return t(`usage.gaps.${label.kind}`, { value: `${label.a} ${unit}` })
   }
+  // 近 N 天没有添加过工具时，分隔线和这一行都不画。
+  const afterTools = data.afterTools?.n > 0 ? data.afterTools : null
   return h('div', { className: 'dwb-us-pan' },
     h('h6', null, t('usage.gaps.title'), h('span', null, t('usage.gaps.tag'))),
-    data.gaps.map(gap => h('div', { className: 'dwb-us-gb', key: gap.fromSeconds },
-      h('span', { className: 'dwb-us-tr' }, gapText(gap)),
-      h('span', { className: 'dwb-us-gt' }, h('i', { style: {
-        width: `${gap.p50 == null ? 0 : Math.max(gap.p50, 0.6).toFixed(1)}%`,
-        background: gap.p50 > 50 ? 'var(--dwb-us-g1)' : 'var(--dwb-us-accent)',
-      } })),
-      h('span', { className: 'dwb-us-n' }, gap.p50 == null ? '—' : `${gap.p50.toFixed(0)}%`),
-      h('span', { className: 'dwb-us-n dwb-us-cap' }, `n = ${gap.n}`))),
+    data.gaps.map(gap => h(UsageHitRow, { key: gap.fromSeconds, label: gapText(gap), hit: gap })),
+    afterTools === null ? null : h(Fragment, null,
+      h('div', { className: 'dwb-us-div' }),
+      h(UsageHitRow, { label: t('usage.gaps.afterTools'), hit: afterTools, added: true })),
     life === null ? null : h('p', { className: 'dwb-us-cap' }, t('usage.gaps.life', { minutes: life })))
 }
 
@@ -739,17 +751,26 @@ function usageCardSavePinned(pinned) {
 }
 
 /**
- * 展开后那几行的文字和数字。
+ * 展开后那几行的文字和数字。每行只写一个短的值、不换行；细节放进 tip，悬停时显示，也进卡片的无障碍名称（feat#289）。
  * @param {{today: object | null, extra: {block: object | null, official: number | null} | null, period: {peak: boolean, until: number | null} | undefined, queried: string | undefined}} facts 卡片的数据。
- * @returns {Array<{key: string, label: string, value?: string, tone?: string, gap?: boolean}>} 每行一个对象。
+ * @returns {Array<{key: string, label: string, value?: string, parts?: Array<{text: string, tone?: string}>, tone?: string, gap?: boolean, tip?: string}>} 每行一个对象；parts 是额度的两个百分比，各自带颜色。
  */
 function usageCardRows({ today, extra, period, queried }) {
   const t = usageT
   const rows = []
   if (today !== null) {
-    if (today.bad > 0) rows.push({ key: 'bad', label: t('usage.verdict.bad', { n: today.bad }), tone: 'warn' })
+    if (today.bad > 0) {
+      const names = today.anomalies.map(key => t(`usage.vital.${key}`)).join('、')
+      rows.push({ key: 'bad', label: t('usage.verdict.bad', { n: today.bad }), tone: 'warn', tip: today.baselineDays === null ? names : t('usage.card.badTip', { names, days: today.baselineDays }) })
+    }
     rows.push({ key: 'requests', label: t('usage.card.requests'), value: usageCount(today.requests) })
-    rows.push({ key: 'cost', label: t('usage.card.cost'), value: usageMoney(today.cost) })
+    rows.push({ key: 'hit', label: t('usage.vital.hit'), value: today.hit === null ? '—' : `${Math.round(today.hit)}%` })
+    // 今天用过没有价格的模型：全都没有价格（费用为 0）写「未计价」，有一部分时照写金额；两种都在提示里列出这些模型。
+    const unpriced = today.priceMissing.length > 0
+    rows.push({
+      key: 'cost', label: t('usage.card.cost'), value: unpriced && today.cost === 0 ? t('usage.details.noPrice') : usageMoney(today.cost),
+      ...(unpriced ? { tip: t('usage.card.priceMissingTip', { models: today.priceMissing.join('、') }) } : {}),
+    })
   }
   const block = extra?.block ?? null
   if (block !== null) {
@@ -763,19 +784,55 @@ function usageCardRows({ today, extra, period, queried }) {
       const time = usageResetTime(new Date(period.until).toISOString())
       add({ key: 'peak', label: t(period.peak ? 'usage.card.peak' : 'usage.card.offPeak', { time }) })
     }
-    for (const plan of usageCardPlans(block.plans)) {
-      const windowName = USAGE_QUOTA_LABELS[plan.key] === undefined ? plan.key : t(USAGE_QUOTA_LABELS[plan.key])
-      add({ key: `plan-${plan.id}`, label: `${plan.name} ${windowName}`, value: `${plan.percent.toFixed(0)}%`, tone: plan.percent >= USAGE_QUOTA_HOT_PERCENT ? 'value-warn' : undefined })
+    const plans = usageCardPlans(block.plans)
+    if (plans.length > 0) {
+      rows.push({ key: 'quota', label: t('usage.card.quota'), value: `${t('usage.quota.5h')} · ${t('usage.quota.week')}`, tone: 'legend', gap: true })
+      gap = false
     }
+    for (const plan of plans) add(usageCardPlanRow(plan))
     for (const problem of block.problems) {
-      add({
-        key: `problem-${problem.id}`,
-        label: t(problem.stale ? 'usage.quota.stale' : 'usage.quota.problem', { name: problem.name, state: t(`usage.quota.state.${problem.state}`), time: usageLocalTime(problem.queriedAt) }),
-      })
+      const label = t(problem.stale ? 'usage.card.stale' : 'usage.card.problem', { name: problem.name, state: t(`usage.quota.state.${problem.state}`), time: usageLocalTime(problem.queriedAt) })
+      // 一行放不下时末尾是省略号，整句在提示里。
+      add({ key: `problem-${problem.id}`, label, tip: label })
     }
   }
   if (queried !== undefined) rows.push({ key: 'queried', label: t('usage.balance.queried', { time: queried }), gap: true })
   return rows
+}
+
+/**
+ * 额度的一行：两个百分比依次是 5 小时和本周（没有的窗口写「—」），到 75% 橙色、到 100% 红色；提示写全名和每个窗口的百分比（到 100% 写「已用尽」）、重置时间。
+ * @param {{id: string, name: string, h5?: {percent: number, resetsAt?: string}, week?: {percent: number, resetsAt?: string}}} plan usageCardPlans 的一项。
+ * @returns {{key: string, label: string, parts: Array<{text: string, tone?: string}>, tip: string}} 这一行。
+ */
+function usageCardPlanRow(plan) {
+  const t = usageT
+  const part = item => (item === undefined ? { text: '—' }
+    : { text: usageQuotaPercent(item.percent), ...(item.percent >= 100 ? { tone: 'serious' } : item.percent >= USAGE_QUOTA_HOT_PERCENT ? { tone: 'warn' } : {}) })
+  const line = (key, item) => {
+    if (item === undefined) return []
+    const full = item.percent >= 100, time = usageResetTime(item.resetsAt)
+    const copy = full ? (time ? 'usage.card.windowFull' : 'usage.card.windowFullNoReset') : (time ? 'usage.card.window' : 'usage.card.windowNoReset')
+    return [t(copy, { window: t(USAGE_QUOTA_LABELS[key]), percent: usageQuotaPercent(item.percent), time })]
+  }
+  return { key: `plan-${plan.id}`, label: plan.name, parts: [part(plan.h5), part(plan.week)], tip: [plan.name, ...line('5h', plan.h5), ...line('week', plan.week)].join('\n') }
+}
+
+/**
+ * 卡片展开后的一行。有 tip 时用 DSH 的 ui.Tooltip 悬停显示（feat#289）：细节只用提示，不用卡片，也没有可点的东西。
+ * @param {{row: {label: string, value?: string, parts?: Array<{text: string, tone?: string}>, tone?: string, gap?: boolean, tip?: string}}} props usageCardRows 的一行。
+ * @returns {object} 这一行。
+ */
+function UsageCardRow({ row }) {
+  const value = row.parts !== undefined
+    ? h('b', null, row.parts.flatMap((part, index) => [...(index > 0 ? [' · '] : []), h('span', { key: index, 'data-tone': part.tone }, part.text)]))
+    : row.value === undefined ? null : h('b', null, row.value)
+  const line = h('div', {
+    className: 'dwb-us-glance-row',
+    'data-tone': row.tone,
+    'data-gap': row.gap ? 'true' : undefined,
+  }, h('span', null, row.label), value)
+  return row.tip === undefined ? line : h(ui.Tooltip, { label: row.tip, delayMs: USAGE_CARD_TIP_DELAY_MS }, line)
 }
 
 /**
@@ -916,7 +973,7 @@ function UsageCard({ wide }) {
   const today = overview === null ? null : usageCardToday(overview)
   const value = today === null ? '—' : `${usageTokens(today.tokens)} ${t('usage.hero.unit')}`
   const rows = open ? usageCardRows({ today, extra, period: overview?.period, queried: overview?.nowHm }) : []
-  const spoken = [t('usage.card.open'), t('usage.card.today'), value, ...rows.map(row => [row.label, row.value].filter(Boolean).join(' '))]
+  const spoken = [t('usage.card.open'), t('usage.card.today'), value, ...rows.map(row => [row.label, row.value ?? row.parts?.map(part => part.text).join(' · '), row.tip].filter(Boolean).join(' '))]
   return h('div', {
     className: 'dwb-us-glance',
     onMouseEnter: () => {
@@ -945,14 +1002,7 @@ function UsageCard({ wide }) {
     className: 'dwb-us-glance-body',
     'data-reveal': pinned ? undefined : 'true',
     onAnimationStart: reveal,
-  }, rows.map(row => h('div', {
-    className: 'dwb-us-glance-row',
-    key: row.key,
-    'data-tone': row.tone === 'warn' ? 'warn' : undefined,
-    'data-gap': row.gap ? 'true' : undefined,
-  },
-  h('span', null, row.label),
-  row.value === undefined ? null : h('b', { 'data-tone': row.tone === 'value-warn' ? 'warn' : undefined }, row.value)))) : null),
+  }, rows.map(row => h(UsageCardRow, { key: row.key, row }))) : null),
   h('button', {
     type: 'button',
     className: 'dwb-us-glance-toggle',

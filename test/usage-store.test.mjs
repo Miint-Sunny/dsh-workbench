@@ -147,3 +147,24 @@ test('被删除的会话重新出现时重读，标题回来',async t=>{
   assert.equal(back[0].session.title,'测试 (2)')
   assert.equal(s.reads(),2)
 })
+test('feat#273 请求行的 added 只收正整数，写坏了重算；格式版本 1–3 的旧摘要也重算',async t=>{
+  const s=await setup(t)
+  await s.create().refresh()
+  const path=join(s.options.dir,(await readdir(s.options.dir)).find(f=>f.endsWith('.json')))
+  const entry=JSON.parse(await readFile(path,'utf8'))
+  assert.equal(entry.version,4)
+  const write=change=>{const copy=structuredClone(entry);change(copy);return writeFile(path,JSON.stringify(copy))}
+  await write(e=>{e.digest.rows[1].added=2})
+  assert.equal((await s.create().refresh())[0].rows[1].added,2)
+  assert.equal(s.reads(),1,'合法的 added 照常用缓存')
+  for(const bad of [0,-1,1.5,'2',null,['schedule_list']]){
+    await write(e=>{e.digest.rows[1].added=bad})
+    await s.create().refresh()
+  }
+  assert.equal(s.reads(),7)
+  for(const version of [1,2,3]){
+    await write(e=>{e.version=version})
+    await s.create().refresh()
+  }
+  assert.equal(s.reads(),10)
+})

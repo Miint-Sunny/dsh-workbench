@@ -51,3 +51,28 @@ test('recentHours：按小时的用量，加起来等于当天，一年以前的
   assert.equal('band' in data, false)
   assert.equal('todayCurve' in data, false)
 })
+
+test('feat#273 添加工具后：近 N 天里工具比上一次主请求多了的主请求，命中率中位数和 n，上下文门槛同按间隔各档', () => {
+  const digest = digestSession(fixture())
+  const config = parseUsageConfig({ timeZone: 'Asia/Shanghai' })
+  const main = digest.rows.find(row => row.kind === 'main')
+  const now = main.t + 3600e3
+  const row = (hit, extra = {}) => ({ ...main, input: 10000 * (1 - hit), rd: 10000 * hit, wr: 0, prompt: 10000, hit, ...extra })
+  const rows = [
+    row(0.125, { added: 1 }),
+    row(0.25, { added: 3 }),
+    row(0.875, { added: 1 }),
+    row(0.5, { added: 1, input: 1000, rd: 1000, prompt: 2000 }), // 没超过 missPromptAbove
+    row(0.99), // 工具没多
+    row(0.0625, { added: 1, kind: 'attempt' }), // 失败的尝试不是主请求
+    row(0.0625, { added: 1, t: now - 40 * 86400e3 }), // 近 30 天以外
+  ]
+  const digests = [{ ...digest, rows }]
+  assert.deepEqual(buildOverview(digests, config, { now }).afterTools, { n: 3, p50: 25 })
+  assert.deepEqual(buildOverview(digests, { ...config, missPromptAbove: 1999 }, { now }).afterTools, { n: 4, p50: 37.5 }, '门槛用 missPromptAbove')
+  assert.equal(buildOverview(digests, { ...config, recentDays: 60 }, { now }).afterTools.n, 4, '时间窗跟 recentDays')
+  assert.deepEqual(buildOverview(digests, config, { now, group: 'other' }).afterTools, { n: 0, p50: null }, '跟着范围走：这些请求都在小鲸鱼组')
+  assert.deepEqual(buildOverview([{ ...digest, rows: [row(0.5)] }], config, { now }).afterTools, { n: 0, p50: null }, '没有新增工具就没有样本')
+  const all = buildOverview(digests, config, { now })
+  assert.deepEqual(all.gaps.map(gap => Object.keys(gap)), all.gaps.map(() => ['fromSeconds', 'toSeconds', 'n', 'p50']), '按间隔的九档不变')
+})

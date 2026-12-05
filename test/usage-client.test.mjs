@@ -8,6 +8,7 @@ import {
   usageResetTime, usageCompParts, usageRateLimitUpstream, usageCountList, usageBalanceBlock, usageBalanceText,
   usageMissLever, usageLocalMonthDay, usageSpendGroups,
   usageCardShouldRead, usageSessionFinished, usageCardToday, usageCardPlans, usageLocalMidnight, usageCardEscapeAction, USAGE_CARD_MIN_GAP_MS,
+  usageQuotaPercent,
 } from '../src/client/usage-model.js'
 import { USAGE_RANGES } from '../src/client/usage-charts.js'
 import { USAGE_ZH, USAGE_EN } from '../src/client/usage-copy.js'
@@ -156,13 +157,16 @@ test('有会话结束：运行中变成不在运行才算，刚开始和一直�
   assert.equal(usageSessionFinished(new Map(), new Map([['a', run(false)]])), false)
 })
 
-test('卡片的数字：今天的值来自监控，异常项数和页面的结论一致；额度只写用得最多的窗口', () => {
-  const vitals = [{ key: 'token', x: 5540000 }, { key: 'req', x: 113 }, { key: 'c', x: 0.87 }, { key: 'retry', x: 29, anomaly: true }, { key: 'ttft', x: null, anomaly: true }]
-  assert.deepEqual(usageCardToday({ vitals }), { tokens: 5540000, requests: 113, cost: 0.87, bad: 2, serious: true })
-  assert.deepEqual(usageCardToday({ vitals: [] }), { tokens: 0, requests: 0, cost: 0, bad: 0, serious: false })
-  const windows = [{ key: '5h', percent: 0 }, { key: 'week', percent: 94 }, { key: 'month' }]
-  assert.deepEqual(usageCardPlans([{ id: 'g', name: 'GLM', windows }]), [{ id: 'g', name: 'GLM', key: 'week', percent: 94 }])
-  assert.deepEqual(usageCardPlans([{ id: 'o', name: 'Go', windows: [{ key: '5h' }] }]), [{ id: 'o', name: 'Go', key: '5h', percent: 0 }])
+// feat#289 改了额度：原来每家只写用得最多的一个窗口（并列时取接口返回的第一个），现在 5 小时和本周都写，本月只在用量主页。
+test('卡片的数字：今天的值来自监控，异常项数和页面的结论一致；额度写 5 小时和本周，只有本月的那一家不上卡片', () => {
+  const vitals = [{ key: 'token', x: 5540000 }, { key: 'req', x: 113 }, { key: 'c', x: 0.87 }, { key: 'hit', x: 91.6 }, { key: 'retry', x: 29, anomaly: true }, { key: 'ttft', x: null, anomaly: true }]
+  assert.deepEqual(usageCardToday({ vitals, baselineDays: 14, todayInfo: { priceMissing: ['MiniMax-M4'] } }),
+    { tokens: 5540000, requests: 113, cost: 0.87, bad: 2, serious: true, hit: 91.6, anomalies: ['retry', 'ttft'], priceMissing: ['MiniMax-M4'], baselineDays: 14 })
+  assert.deepEqual(usageCardToday({ vitals: [] }), { tokens: 0, requests: 0, cost: 0, bad: 0, serious: false, hit: null, anomalies: [], priceMissing: [], baselineDays: null })
+  const windows = [{ key: '5h', percent: 0 }, { key: 'week', percent: 94, resetsAt: '2026-12-08T01:00:00Z' }, { key: 'month', percent: 99 }]
+  assert.deepEqual(usageCardPlans([{ id: 'g', name: 'GLM', windows }]), [{ id: 'g', name: 'GLM', h5: { percent: 0 }, week: { percent: 94, resetsAt: '2026-12-08T01:00:00Z' } }])
+  assert.deepEqual(usageCardPlans([{ id: 'o', name: 'Go', windows: [{ key: 'week' }] }]), [{ id: 'o', name: 'Go', week: { percent: 0 } }])
+  assert.deepEqual(usageCardPlans([{ id: 'm', name: 'Monthly', windows: [{ key: 'month', percent: 40 }] }]), [], '只有本月的不上卡片')
   assert.equal(usageLocalMidnight(new Date(2026, 10, 6, 15, 30, 12).getTime()), new Date(2026, 10, 6).getTime())
 })
 
@@ -277,4 +281,141 @@ test('C 批用量明细：模型行按名字认，刷新后保持展开', async 
   await ui.open('deepseek-v4')
   await ui.refresh([usageDetailRow({ name: 'glm-5' }, 3), usageDetailRow({ name: 'deepseek-v4' }, 4)])
   assert.deepEqual(ui.expanded(), ['deepseek-v4'])
+})
+
+// ---------- 按请求间隔的缓存命中：末尾「添加工具后」那一行（feat#273，替身 React 里挂载整个用量页） ----------
+
+/** 挂载用量页，取「按请求间隔的缓存命中」那一块的子节点：类名（没有类名的写标签名）、文字和条的样式。 */
+async function gapsPanel(afterTools, dictionary = USAGE_ZH) {
+  const { mountUsagePage } = await import('./usage-page-harness.mjs')
+  const { pageOverview } = await import('./fixtures/usage/page-data.mjs')
+  const { textOf } = await import('./react-harness.mjs')
+  const data = pageOverview()
+  // 前四档（50 分钟以内）命中、之后不命中，页面就写出「缓存有效期约 50 分钟」，看新的一行在它上面。
+  data.gaps = data.gaps.map((gap, index) => ({ ...gap, n: 10, p50: index < 4 ? 95 : 5 }))
+  if (afterTools === undefined) delete data.afterTools
+  else data.afterTools = afterTools
+  const { react } = await mountUsagePage(data, { dictionary })
+  const panel = react.one(node => node.props.className === 'dwb-us-pan' && textOf(node.children[0]).startsWith(dictionary['usage.gaps.title']), '按请求间隔那一块')
+  return panel.children.filter(child => typeof child !== 'string').map(node => {
+    const kind = node.props.className ?? node.type
+    return { kind, text: textOf(node), bar: kind.startsWith('dwb-us-gb') ? node.children[1].children[0].props.style : undefined }
+  })
+}
+const NINE = Array(9).fill('dwb-us-gb')
+
+test('feat#273 添加过工具时，九档下面一条分隔线，再一行「添加工具后」：中位数的条、百分比和 n', async () => {
+  const parts = await gapsPanel({ n: 14, p50: 21.4 })
+  assert.deepEqual(parts.map(part => part.kind), ['h6', ...NINE, 'dwb-us-div', 'dwb-us-gb added', 'dwb-us-cap'])
+  assert.equal(parts[12].text, '缓存有效期约 50 分钟。')
+  const added = parts[11]
+  assert.equal(added.text, '添加工具后21%n = 14')
+  assert.deepEqual(added.bar, { width: '21.4%', background: 'var(--dwb-us-accent)' }, '不到 50% 用蓝')
+  assert.deepEqual((await gapsPanel({ n: 3, p50: 80 }))[11].bar, { width: '80.0%', background: 'var(--dwb-us-g1)' }, '高于 50% 用灰')
+  assert.equal((await gapsPanel({ n: 2, p50: 50 }))[11].bar.background, 'var(--dwb-us-accent)', '正好 50% 和上面各档一样算蓝')
+  assert.equal((await gapsPanel({ n: 1, p50: 0 }))[11].bar.width, '0.6%', '0% 也留一点条，和上面各档一样')
+})
+
+test('feat#273 近 N 天没有添加过工具（n = 0 或接口没给）时，分隔线和这一行都不画', async () => {
+  for (const afterTools of [{ n: 0, p50: null }, undefined]) {
+    assert.deepEqual((await gapsPanel(afterTools)).map(part => part.kind), ['h6', ...NINE, 'dwb-us-cap'], JSON.stringify(afterTools))
+  }
+})
+
+test('feat#273 英文界面的那一行', async () => {
+  const added = (await gapsPanel({ n: 14, p50: 21 }, USAGE_EN)).find(part => part.kind === 'dwb-us-gb added')
+  assert.equal(added.text, `${USAGE_EN['usage.gaps.afterTools']}21%n = 14`)
+})
+
+// ---------- feat#289 今日用量卡片展开后的行（样稿 docs/mocks/2026-12-05-今日用量卡片.html 第二版） ----------
+
+/** 卡片测试里的「现在」：本机时区 2026-12-05 09:36。卡片按它判断重置时间是不是今天，不读真实时钟（跨午夜那一瞬会错一天）。 */
+const CARD_NOW = new Date(2026, 11, 5, 9, 36).getTime()
+
+/** 加载网页包，用中文词典取卡片的行。 */
+async function cardRows(facts) {
+  const { loadClient } = await import('./react-harness.mjs')
+  const { usageTranslator } = await import('./usage-page-harness.mjs')
+  const client = loadClient(new URL('../lib/client.js', import.meta.url))
+  client.set('usageT', usageTranslator(USAGE_ZH))
+  client.set('usageResetTime', iso => usageResetTime(iso, CARD_NOW))
+  return { rows: client.get('usageCardRows')(facts), client }
+}
+const localIso = (date, hours, minutes) => { const at = new Date(date); at.setHours(hours, minutes, 0, 0); return at.toISOString() }
+const CARD_TODAY = { tokens: 20260000, requests: 269, cost: 0, bad: 3, serious: false, hit: 91.6, anomalies: ['token', 'req', 'ctx'], priceMissing: ['MiniMax-M4', 'glm-5.4'], baselineDays: 14 }
+const CARD_PLANS = [
+  { id: 'glm', name: 'GLM Coding Plan', windows: [{ key: '5h', percent: 0 }, { key: 'week', percent: 3, resetsAt: localIso(new Date(2030, 11, 8), 9, 0) }] },
+  { id: 'mm', name: 'MiniMax M Plan', windows: [{ key: '5h', percent: 100, resetsAt: localIso(new Date(CARD_NOW), 14, 20) }, { key: 'week', percent: 83, resetsAt: localIso(new Date(2030, 11, 8), 9, 0) }] },
+  { id: 'go', name: 'OpenCode Go', windows: [{ key: 'week', percent: 12 }, { key: 'month', percent: 40 }] },
+  { id: 'month', name: 'Monthly Plan', windows: [{ key: 'month', percent: 70 }] },
+]
+const shown = row => [row.label, row.value ?? row.parts?.map(part => part.text + (part.tone ? `(${part.tone})` : '')).join(' · ') ?? '']
+
+test('feat#289 卡片：每行一个短的值；额度两个百分比各自着色；本月只有的那一家不出现', async () => {
+  const { rows } = await cardRows({ today: CARD_TODAY, extra: { block: { balances: [], plans: CARD_PLANS, problems: [] }, official: null }, period: undefined, queried: '05:36' })
+  assert.deepEqual(rows.map(shown), [
+    ['3 项异常', ''], ['模型请求', '269'], ['缓存命中', '92%'], ['估算费用', '未计价'],
+    ['额度', '5 小时 · 本周'], ['GLM Coding Plan', '0% · 3%'], ['MiniMax M Plan', '100%(serious) · 83%(warn)'], ['OpenCode Go', '— · 12%'],
+    ['查询于 05:36', ''],
+  ])
+  assert.deepEqual(rows.filter(row => row.gap).map(row => row.key), ['quota', 'queried'])
+})
+
+test('feat#289 卡片：重置时间、异常是哪几项、哪些模型没有价格放进悬停提示', async () => {
+  const { rows } = await cardRows({ today: CARD_TODAY, extra: { block: { balances: [], plans: CARD_PLANS, problems: [] }, official: null }, period: undefined, queried: '05:36' })
+  const tips = Object.fromEntries(rows.filter(row => row.tip !== undefined).map(row => [row.key, row.tip]))
+  assert.deepEqual(tips, {
+    bad: 'Token、模型请求、上下文\n偏离近 14 天基线',
+    cost: '未计价：MiniMax-M4、glm-5.4',
+    'plan-glm': 'GLM Coding Plan\n5 小时 0%\n本周 3% · 12-08 09:00 重置',
+    'plan-mm': 'MiniMax M Plan\n5 小时 已用尽 · 14:20 重置\n本周 83% · 12-08 09:00 重置',
+    'plan-go': 'OpenCode Go\n本周 12%',
+  })
+  // 有一部分模型有价格：照写金额，提示仍列出没有价格的模型；都有价格时没有提示。
+  const partial = (await cardRows({ today: { ...CARD_TODAY, cost: 0.42 }, extra: null, period: undefined, queried: undefined })).rows.find(row => row.key === 'cost')
+  assert.deepEqual([partial.value, partial.tip], [usageMoney(0.42), '未计价：MiniMax-M4、glm-5.4'])
+  const priced = (await cardRows({ today: { ...CARD_TODAY, cost: 0.42, priceMissing: [] }, extra: null, period: undefined, queried: undefined })).rows.find(row => row.key === 'cost')
+  assert.deepEqual([priced.value, priced.tip], [usageMoney(0.42), undefined])
+  // 还没有请求时缓存命中写破折号。
+  assert.equal((await cardRows({ today: { ...CARD_TODAY, hit: null }, extra: null, period: undefined, queried: undefined })).rows.find(row => row.key === 'hit').value, '—')
+})
+
+test('fix#294 卡片：高峰时段和额度出错的那一家用「 · 」分隔，结尾不加句号', async () => {
+  const queriedAt = new Date(2030, 11, 5, 7, 1).toISOString()
+  const block = { balances: [{ currency: 'CNY', total: '374.76' }], plans: [], problems: [
+    { id: 'kimi', name: 'Kimi', state: 'unreachable', stale: false },
+    { id: 'glm', name: 'GLM Coding Plan', state: 'rate-limited', stale: true, queriedAt },
+  ] }
+  const { rows } = await cardRows({ today: null, extra: { block, official: null }, period: { peak: false, until: new Date(2030, 11, 8, 9, 0).getTime() }, queried: undefined })
+  assert.deepEqual(rows.map(row => [row.label, row.tip]), [
+    ['DeepSeek 余额', undefined], ['空闲时段 · 12-08 09:00 进入高峰', undefined],
+    ['Kimi：无法连接', 'Kimi：无法连接'], ['GLM Coding Plan：请求过于频繁 · 显示 07:01 的数据', 'GLM Coding Plan：请求过于频繁 · 显示 07:01 的数据'],
+  ])
+})
+
+test('feat#289 卡片的一行：有提示时套 DSH 的 ui.Tooltip（0.5 秒），没有提示时就是那一行', async (t) => {
+  const { client, rows } = await cardRows({ today: CARD_TODAY, extra: { block: { balances: [], plans: CARD_PLANS, problems: [] }, official: null }, period: undefined, queried: '05:36' })
+  const { textOf } = await import('./react-harness.mjs')
+  const react = client.react
+  const Row = client.get('UsageCardRow')
+  const plan = rows.find(row => row.key === 'plan-mm')
+  react.mount(react.React.createElement(Row, { row: plan }))
+  t.after(() => react.unmount())
+  const tip = react.one(node => node.type === 'ui.Tooltip', '提示')
+  assert.deepEqual([tip.props.label, tip.props.delayMs], [plan.tip, 500])
+  const line = react.one(node => node.props?.className === 'dwb-us-glance-row', '那一行')
+  assert.equal(textOf(line), 'MiniMax M Plan100% · 83%')
+  assert.deepEqual(react.all(node => node.type === 'span' && node.props['data-tone'] !== undefined).map(node => node.props['data-tone']), ['serious', 'warn'])
+  react.update(react.React.createElement(Row, { row: rows.find(row => row.key === 'requests') }))
+  await react.settle()
+  assert.equal(react.all(node => node.type === 'ui.Tooltip').length, 0)
+})
+
+test('chore#295 额度没用尽不显示 100%：99.5% 写 99%，到 100% 才写「已用尽」并标红', async () => {
+  assert.deepEqual([0, 3.2, 99.4, 99.5, 99.99, 100, 104.6].map(usageQuotaPercent), ['0%', '3%', '99%', '99%', '99%', '100%', '105%'])
+  const plans = [{ id: 'z', name: 'GLM Coding Plan', windows: [{ key: '5h', percent: 99.5, resetsAt: localIso(new Date(CARD_NOW), 14, 20) }, { key: 'week', percent: 100 }] }]
+  const { rows } = await cardRows({ today: CARD_TODAY, extra: { block: { balances: [], plans, problems: [] }, official: null }, period: undefined, queried: undefined })
+  const row = rows.find(item => item.key === 'plan-z')
+  assert.deepEqual(shown(row), ['GLM Coding Plan', '99%(warn) · 100%(serious)'])
+  assert.equal(row.tip, 'GLM Coding Plan\n5 小时 99% · 14:20 重置\n本周 已用尽')
 })

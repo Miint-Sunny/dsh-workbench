@@ -79,6 +79,8 @@
         "lib/context-store.js",
         "lib/context.js",
         "lib/data-dir.js",
+        "lib/base-url.js",
+        "lib/minimax-m-plan.js",
         "lib/quota-adapters.js",
         "lib/quota-config.js",
         "lib/quota.js",
@@ -146,6 +148,7 @@
         "lib/notify-state.js",
         "lib/rerun-state.js",
         "lib/rerun.js",
+        "lib/writable-source.js",
         "lib/worktrees-safety.js",
         "lib/worktrees-service.js",
         "lib/worktrees.js"
@@ -220,7 +223,8 @@
         "lib/checkpoints-git.js",
         "lib/review/store.js",
         "lib/workspace-folders-model.js",
-        "lib/workspace-folders-store.js"
+        "lib/workspace-folders-store.js",
+        "lib/writable-source.js"
       ],
       "client": [
         "lib/review/copy.js",
@@ -285,7 +289,8 @@
         "lib/browser-viewport.js",
         "lib/session-title.js",
         "lib/session-title-provider.js",
-        "lib/session-title-sample.js"
+        "lib/session-title-sample.js",
+        "lib/writable-source.js"
       ],
       "client": [
         "src/client/organize.js",
@@ -437,6 +442,8 @@
         "lib/workspace-guard-paths.js",
         "lib/workspace-guard-shell.js",
         "lib/workspace-guard.js",
+        "lib/model-settings/capabilities-models-dev.js",
+        "lib/model-settings/capabilities.js",
         "lib/model-settings/check.js",
         "lib/model-settings/companion.js",
         "lib/model-settings/default-model.js",
@@ -444,7 +451,9 @@
         "lib/model-settings/index.js",
         "lib/model-settings/key-ref.js",
         "lib/model-settings/opencode-session.js",
-        "lib/model-settings/routes.js"
+        "lib/model-settings/routes.js",
+        "lib/base-url.js",
+        "lib/minimax-m-plan.js"
       ],
       "client": [
         "src/client/mcp-copy.js",
@@ -462,6 +471,10 @@
         "src/client/workspace-folders.js",
         "lib/model-settings/key-ref.js",
         "lib/model-settings/companion.js",
+        "lib/model-settings/capabilities-models-dev.js",
+        "lib/model-settings/capabilities.js",
+        "lib/base-url.js",
+        "lib/minimax-m-plan.js",
         "src/client/model-settings/keys.js",
         "src/client/model-settings/protocol.js",
         "src/client/model-settings/models.js",
@@ -530,9 +543,12 @@
         "memory",
         "split",
         "tool-discovery",
-        "session-cards"
+        "session-cards",
+        "busy"
       ],
       "lib": [
+        "lib/busy-state.js",
+        "lib/busy.js",
         "lib/data-dir.js",
         "lib/keep-awake-state.js",
         "lib/keep-awake.js",
@@ -552,7 +568,8 @@
         "lib/session-cards-copy.js",
         "lib/session-cards-state.js",
         "lib/session-cards-store.js",
-        "lib/session-cards.js"
+        "lib/session-cards.js",
+        "lib/writable-source.js"
       ],
       "client": [
         "src/client/dock.js",
@@ -571,7 +588,8 @@
             "系统通知的四种事件默认开启；前台通知和回复首句预览默认关闭，可排除预设。",
             "防休眠默认只在接通电源时启用，空闲宽限 `graceMs: 60000`；可通过 `alsoOnBattery` 启用电池供电。项目记忆上限 `maxBytes: 16384`。",
             "工具发现行默认停用，启用后的默认目标为 `standard`。",
-            "新会话卡片的「模型提议另开会话时」默认为「询问」，可在插件页改成总是新建会话或总是在当前会话处理。"
+            "新会话卡片的「模型提议另开会话时」默认为「询问」，可在插件页改成总是新建会话或总是在当前会话处理。",
+            "插件正在忙：一次登记最长保持 `maxTtlMs: 1800000`（30 分钟），任务名和原因的语言跟 DSH 的界面语言，可用 `locale` 固定为 `zh` 或 `en`；记号文件在 `$DSH_HOME/dsh-workbench/busy/`。"
           ],
           "limitations": [
             "系统通知要在系统的通知设置里允许 DeepSeek Harness。项目记忆工具不提供给子智能体。",
@@ -583,7 +601,8 @@
             "All four notification events are enabled; foreground notifications and first-sentence previews are disabled. Presets can be excluded.",
             "Keep awake requires AC power by default, with `graceMs: 60000`; `alsoOnBattery` enables battery operation. Project memory defaults to `maxBytes: 16384`.",
             "Tool discovery is disabled by default and targets `standard` when enabled.",
-            "In New session cards, \"When the model offers a new session\" defaults to Ask; the plugin page can change it to always create a new session or always handle it in this session."
+            "In New session cards, \"When the model offers a new session\" defaults to Ask; the plugin page can change it to always create a new session or always handle it in this session.",
+            "Busy plugins: one registration lasts at most `maxTtlMs: 1800000` (30 minutes). Job names and reasons follow the DSH interface language; `locale` can fix them to `zh` or `en`. Marker files are in `$DSH_HOME/dsh-workbench/busy/`."
           ],
           "limitations": [
             "Notifications must be allowed for DeepSeek Harness in the system notification settings. Project memory tools are not available to subagents.",

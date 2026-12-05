@@ -8,6 +8,7 @@
     "dsh-workbench-bundle",
     "dsh-workbench-bundle-guard",
     "dsh-workbench-bundle-status",
+    "dsh-workbench-busy",
     "dsh-workbench-checkpoints",
     "dsh-workbench-command-palette",
     "dsh-workbench-compaction",
@@ -122,6 +123,7 @@
     "dsh-workbench-workspace-trust"
   ],
   "@miint-sunny/dsh-workbench-essentials": [
+    "dsh-workbench-busy",
     "dsh-workbench-essentials-bundle",
     "dsh-workbench-essentials-bundle",
     "dsh-workbench-essentials-bundle-guard",

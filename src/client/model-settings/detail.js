@@ -143,10 +143,17 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
   const defaultModel = snapshot.catalog?.default?.provider === provider ? snapshot.catalog.default.model : undefined
   const protocol = draft.api ?? fallback.api
   const rootSchema = useMemo(() => schema.rehydrate(namespace.schema), [namespace.schema])
-  // schema 允许的全部档位。目录里的提供商自己的模型沿用目录的档位，不给控件（照官方）；它的目录外模型在伴随条目上，按行用 schemaLevels。
+  // schema 允许的全部档位。目录里的提供商自己的模型沿用目录的档位，不给控件（照官方）。它的目录外模型按行用 schemaLevels：
+  // 协议混合时在伴随条目上；只走一种协议时（feat#288）写在这一家自己的模型列表里，按目录那一种协议给档位。
   const schemaLevels = useMemo(() => reasoningLevelsOf(schema, namespace), [namespace.schema])
   const allLevels = declared ? schemaLevels : []
   const reasoning = protocolReasoningLevels(protocol, allLevels)
+  const catalogApi = catalogInfo?.ok === true && catalogInfo.mixed !== true ? Object.keys(catalogInfo.protocols ?? {})[0] : undefined
+  // 目录外的行按这一家的协议给档位；协议还没读到或读不到时不给控件（Gemini 原生接口只收其中几档，不能先全部放开）。
+  const ownProtocol = protocol ?? catalogApi
+  const ownReasoning = model => (catalogIds !== undefined && !mixedCatalog && !catalogIds.has(model.id)
+    ? (ownProtocol === undefined ? { levels: [], levelsOnly: false } : protocolReasoningLevels(ownProtocol, schemaLevels))
+    : reasoning)
   const protocols = useMemo(() => declared ? protocolChoicesOf(schema, namespace) : [], [declared, namespace.schema])
   const setField = (key, text) => setDraft((current) => {
     const next = { ...current }
@@ -352,7 +359,8 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
 
   // ---- 保存 ----
   const [saveState, setSaveState] = useState({ busy: false })
-  const modelFailure = validateModels(draft.models) ?? (allLevels.length > 0 ? validateReasoningEfforts(draft.models, reasoning.levelsOnly ? reasoning.levels : undefined) : undefined)
+  const modelFailure = validateModels(draft.models) ?? (catalogIds !== undefined ? validateReasoningByRow(draft.models, ownReasoning)
+    : allLevels.length > 0 ? validateReasoningEfforts(draft.models, reasoning.levelsOnly ? reasoning.levels : undefined) : undefined)
   /** 保存失败的原因：DSH 说某个模型缺协议时换成中文说明，其余照 DSH 的原话。 */
   const saveFailedText = (message) => {
     const missingApi = /model "([^"]+)" needs an api/.exec(String(message ?? ''))
@@ -526,7 +534,7 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
       disabled: readOnly || busy,
       onChange: models => setDraft(current => ({ ...current, models })),
       onReset: declared ? undefined : () => setDraft((current) => { const next = { ...current }; delete next.models; return next }),
-      reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, inputDefaults, reasoningIds, defaultModel, catalogIds, savedIds,
+      reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, reasoningOf: catalogIds === undefined ? undefined : ownReasoning, inputDefaults, reasoningIds, defaultModel, catalogIds, savedIds,
       onSetDefault: readOnly ? undefined : (model) => { void setDefault(model) },
       discover, discoverBlocked,
       // 协议混合的提供商：手动添加的模型放到下面的「目录外的模型」里，这里只留「获取可用模型」。

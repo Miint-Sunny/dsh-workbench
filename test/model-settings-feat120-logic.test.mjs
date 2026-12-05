@@ -105,7 +105,9 @@ test('「数据不全」：目录里的提供商，目录外的模型缺上下�
   assert.equal(modelDataIncomplete({ id: 'a' }, catalogIds), false)
   assert.equal(modelDataIncomplete({ id: 'c' }, catalogIds), true)
   assert.equal(modelDataIncomplete({ id: 'c', contextWindow: 1, maxTokens: 2 }, catalogIds), false)
-  assert.equal(modelDataIncomplete({ id: 'c', contextWindow: 1 }, catalogIds), true)
+  // chore#295：缺最大输出不算数据不全（DSH 把行里的 maxTokens 当作每次请求的上限，不写是常态）；缺上下文窗口才算。
+  assert.equal(modelDataIncomplete({ id: 'c', contextWindow: 1 }, catalogIds), false)
+  assert.equal(modelDataIncomplete({ id: 'c', maxTokens: 2 }, catalogIds), true)
   assert.equal(modelDataIncomplete({ id: 'c' }, undefined), false)
 })
 

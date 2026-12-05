@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Busy plugins",
+    "description": "While other plugins work in the background (for example, One Whale sending messages or restarting NapCat), shows an item under Background jobs, so DSH asks before quitting or updating. The item is removed when the work finishes or times out; stopping it does not end the work early, and it comes back while the work continues."
+  }
+}

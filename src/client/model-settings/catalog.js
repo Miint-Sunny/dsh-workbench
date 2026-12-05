@@ -1,23 +1,31 @@
 /** 提供商的产品名、地区和套餐、分类、图标颜色，模型页右栏的条目和搜索。路由标识符来自 DSH 0.2.1-rc.5 的 pi-ai 目录；表里没有的路由显示原标识符。 */
+import { baseUrlKey } from '../../../lib/base-url.js'
+import { M_PLAN_SITES } from '../../../lib/minimax-m-plan.js'
+
+/*
+ * 预设：不在 DSH 自带目录里、做成预先填好地址的自定义提供商的几种，每种是一条线路（按钮上写 label），挂在它那一家的 presets 上。
+ * route 是新建时建议的 Provider ID；已添加的按 API 地址认（presetMatching），不按 ID。models 是预先填的模型行，
+ * 字段和 DSH 模型目录的一样（id、contextWindow、maxTokens、input、reasoningEfforts、compat），创建时原样写入。
+ */
 
 /**
- * 火山方舟：不在 DSH 自带的目录里，三种都做成预先填好地址的自定义提供商（OpenAI Chat Completions），按 Agent Plan、Coding Plan、API 排。
+ * 火山方舟：三种都是 OpenAI Chat Completions，按 Agent Plan、Coding Plan、API 排。
  * 地址、获取 API 密钥的页面和模型名照方舟文档（2026-11-19 核对，docs/research/03-火山方舟.md）；两种套餐的地址没有模型列表接口，所以预先填 ark-code-latest。
- * route 是新建时建议的 Provider ID；已添加的按 API 地址认（presetMatching），不按 ID。
  */
-export const PRESETS = [
+const ARK_PRESETS = [
   { label: 'Agent Plan', name: '火山方舟 Agent Plan', route: 'ark-agent-plan', baseURL: 'https://ark.cn-beijing.volces.com/api/plan/v3', api: 'openai-completions',
-    models: ['ark-code-latest'], keyUrl: 'https://ark.volcengine.com/region:cn-beijing/subscription/agent-plan',
+    models: [{ id: 'ark-code-latest' }], keyUrl: 'https://ark.volcengine.com/region:cn-beijing/subscription/agent-plan',
     keyNote: 'Agent Plan 使用专属 API 密钥，与火山方舟的其他 API 密钥不通用。' },
   { label: 'Coding Plan', name: '火山方舟 Coding Plan', route: 'ark-coding-plan', baseURL: 'https://ark.cn-beijing.volces.com/api/coding/v3', api: 'openai-completions',
-    models: ['ark-code-latest'], keyUrl: 'https://ark.volcengine.com/region:cn-beijing/apikey' },
+    models: [{ id: 'ark-code-latest' }], keyUrl: 'https://ark.volcengine.com/region:cn-beijing/apikey' },
   { label: 'API', name: '火山方舟', route: 'ark', baseURL: 'https://ark.cn-beijing.volces.com/api/v3', api: 'openai-completions',
     models: [], keyUrl: 'https://ark.volcengine.com/region:cn-beijing/apikey' },
 ]
 
 /**
  * 一家产品和它的各个变体。variant.tag 写在卡片名称后面；variant.label 是同一家几条线路并排时按钮上的字；keyUrl 是获取 API 密钥的控制台页面。
- * category：domestic 国内、intl 国际、aggregator 聚合平台、cloud 云服务。presets 是不在 DSH 目录里、做成自定义提供商的几种（PRESETS）。
+ * category：domestic 国内、intl 国际、aggregator 聚合平台、cloud 云服务。presets 是这一家的预设（见上），这样的一家没有目录里的 variants。
+ * variantNote 写在填写页的线路选择下面。
  */
 export const FAMILIES = [
   { id: 'google', name: 'Google Gemini', keywords: ['gemini', 'google', '谷歌'], category: 'intl', color: '#3f7ef3', initials: 'G',
@@ -48,13 +56,15 @@ export const FAMILIES = [
       { route: 'moonshotai', label: '国际', tag: '国际', domain: 'api.moonshot.ai' },
       { route: 'kimi-coding', label: 'Kimi Coding', tag: 'Kimi Coding', domain: 'api.kimi.com' },
     ] },
-  { id: 'minimax', name: 'MiniMax', keywords: ['minimax', '稀宇'], category: 'domestic', color: '#d1475d', initials: 'M', variantLabel: '站点',
+  // M Plan 和按量计费用同一套 API 地址，只是密钥不同，所以订阅 Key 也填在这两条线路上；获取 API 密钥指向套餐详情页（feat#277）。
+  { id: 'minimax', name: 'MiniMax', keywords: ['minimax', 'm plan', 'mplan', '稀宇'], category: 'domestic', color: '#d1475d', initials: 'M', variantLabel: '站点',
+    variantNote: 'M Plan 的 API 密钥（套餐详情页里的订阅 Key，以 sk-cp- 开头）也在这里填写。它与按量计费的 API 密钥不通用，每个站点只能填写其中一种。',
     variants: [
-      { route: 'minimax-cn', label: '国内', tag: '国内', domain: 'api.minimaxi.com' },
-      { route: 'minimax', label: '国际', tag: '国际', domain: 'api.minimax.io' },
+      { route: 'minimax-cn', label: '国内', tag: '国内', domain: 'api.minimaxi.com', keyUrl: M_PLAN_SITES.cn.keyUrl },
+      { route: 'minimax', label: '国际', tag: '国际', domain: 'api.minimax.io', keyUrl: M_PLAN_SITES.intl.keyUrl },
     ] },
   { id: 'ark', name: '火山方舟', keywords: ['ark', 'volcengine', 'volces', '火山', '方舟', '豆包', 'doubao', 'coding plan', 'agent plan'], category: 'domestic', color: '#1664ff', initials: '方',
-    variants: [], presets: PRESETS },
+    variants: [], presets: ARK_PRESETS },
   { id: 'qwen', name: '通义千问 Token Plan', keywords: ['qwen', 'aliyun', 'dashscope', '通义', '阿里云', '百炼'], category: 'domestic', color: '#615ced', initials: '通', variantLabel: '站点',
     variants: [
       { route: 'qwen-token-plan-cn', label: '国内', tag: '国内', domain: 'token-plan.cn-beijing.maas.aliyuncs.com' },
@@ -130,8 +140,19 @@ export const COMMON = [
 ]
 
 const BY_ROUTE = new Map(FAMILIES.flatMap(family => family.variants.map(variant => [variant.route, { family, variant }])))
-/** 带预设的那一家（火山方舟）。 */
-export const PRESET_FAMILY = FAMILIES.find(family => family.presets !== undefined)
+/** 各家的预设合在一起，按 FAMILIES 的顺序（火山方舟三种）；页面按 route 找，已添加的按 API 地址认。 */
+export const PRESETS = FAMILIES.flatMap(family => family.presets ?? [])
+/** 预设的 route → 它那一家：图标和填写页顶上的名字用这一家的。route 在全部预设里不重复。 */
+const PRESET_HOME = new Map(FAMILIES.flatMap(family => (family.presets ?? []).map(preset => [preset.route, family])))
+
+/**
+ * 预设属于哪一家，按 route 认。
+ * @param {{ route: string }} preset 预设。
+ * @returns {object | undefined} FAMILIES 里的那一家；不是预设时为 undefined。
+ */
+export function presetFamilyOf(preset) {
+  return PRESET_HOME.get(preset.route)
+}
 
 /**
  * 一条路由在卡片上怎么显示。
@@ -158,37 +179,23 @@ export function routeMeta(route, entry = {}) {
   }
   const name = entry.displayName !== undefined && entry.displayName.length > 0 ? entry.displayName : route
   const domain = hostFrom(entry.defaultBaseURL)
-  // 按火山方舟预设建的自定义提供商：用方舟的图标和获取 API 密钥的页面，名字照它自己的显示名称。
+  // 按预设建的自定义提供商：用预设那一家的图标和这一种获取 API 密钥的页面，名字照它自己的显示名称。
   const preset = presetMatching(entry.defaultBaseURL)
-  if (preset !== undefined) return { name, ...domain === undefined ? {} : { domain }, color: PRESET_FAMILY.color, initials: PRESET_FAMILY.initials, keyUrl: preset.keyUrl, known: false }
+  if (preset !== undefined) {
+    const home = presetFamilyOf(preset)
+    return { name, ...domain === undefined ? {} : { domain }, color: home.color, initials: home.initials, keyUrl: preset.keyUrl, known: false }
+  }
   return { name, ...domain === undefined ? {} : { domain }, color: '#5a5d64', initials: initialsOf(name), known: false }
 }
 
 /**
- * 比较 API 地址用的写法：协议、主机和去掉末尾斜杠的路径；主机不分大小写。
- * @param {string | undefined} url 地址。
- * @returns {string | undefined} 读不出来时为 undefined。
- */
-function urlKey(url) {
-  if (typeof url !== 'string') return undefined
-  try {
-    const parsed = new URL(url.trim())
-    if (parsed.search.length > 0 || parsed.hash.length > 0 || parsed.username.length > 0 || parsed.password.length > 0) return undefined
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`
-  } catch {
-    // 地址写错了：不和任何预设相同。
-    return undefined
-  }
-}
-
-/**
- * API 地址和哪一种预设相同。
+ * API 地址和哪一种预设相同，按 baseUrlKey（lib/base-url.js）比。
  * @param {string | undefined} url 自定义提供商的 API 地址。
  * @returns {(typeof PRESETS)[number] | undefined} 预设；都不同时为 undefined。
  */
 export function presetMatching(url) {
-  const key = urlKey(url)
-  return key === undefined ? undefined : PRESETS.find(preset => urlKey(preset.baseURL) === key)
+  const key = baseUrlKey(url)
+  return key === undefined ? undefined : PRESETS.find(preset => baseUrlKey(preset.baseURL) === key)
 }
 
 function hostFrom(url) {
@@ -225,7 +232,7 @@ function entryOf(family, variants, kind) {
 }
 
 /**
- * 模型页右栏的条目：两条 DeepSeek 内置线路、按产品合并的目录路由、火山方舟的预设、表外的目录路由和自定义的提供商，按这个顺序（也是「全部」的顺序）。
+ * 模型页右栏的条目：两条 DeepSeek 内置线路、按产品合并的目录路由和预设（每家排在 FAMILIES 里自己的位置）、表外的目录路由和自定义的提供商，按这个顺序（也是「全部」的顺序）。
  * 每条线路标明 added；已添加的带 provider（打开它的详情用的 Provider ID），预设的带 preset，familyId 是它自己那一家（打开填写页用）。
  * @param {readonly { provider: string, configured: boolean, declared?: boolean, displayName?: string, defaultBaseURL?: string }[]} rows DSH 目录拼好的行，不含协议混合的提供商的伴随条目。
  * @param {{ account?: boolean }} [options] account：DeepSeek 账号能登录（目录里还没有这一行时也列出，标成没添加）。

@@ -14,7 +14,9 @@
  *
  * 中途插过话的轮次（聊天节点里 kind 是 'steering'，见 ui-chat 的 conversation-nodes/
  * message.ts：提问是 'user'，插话是 'steering'，注入的上下文是 'context'）重发会悄悄
- * 丢掉插话，置灰并写原因；提问带图片、文件、@ 引用或技能的也置灰（重发带不上它们）。
+ * 丢掉插话，置灰并写原因。提问带图片、文件、@ 引用或技能的，重发文字带不上它们：「重新生成」改为分叉后
+ * 由宿主端把分叉出的会话继承的那条排队消息原样再投递一次（forkAndReplay，宿主路由在 lib/rerun-state.js，
+ * feat#299），图片、文件、引用和技能都在那条消息里；「编辑消息」仍置灰（改了文字就不是原样）。
  *
  * prompt 一被接受就返回 ok；模型那边出错不会让 prompt 返回不 ok，而是子会话里出现一
  * 个失败的轮次，那不算发送失败（调研 02 第 4 节）。
@@ -33,12 +35,16 @@ const RERUN_ZH = {
   'rerun.edit': '编辑消息：编辑后在分叉出的新会话中重发',
   'rerun.working': '正在分叉…',
   'rerun.reason.running': '会话进行中，结束后才能重发',
-  'rerun.reason.attachments': '此轮消息包含图片、文件、@ 引用或技能，无法重发',
+  'rerun.reason.attachments': '此轮消息包含图片、文件、@ 引用或技能，只能重新生成，不能编辑',
   'rerun.reason.steered': '此轮中途插入过消息，无法重发',
   'rerun.reason.noFork': '当前会话不支持分叉，无法重发',
   'rerun.forkFailed': '分叉失败：{reason}',
   'rerun.retry': '重试',
   'rerun.notice.sendFailed': '消息未发送：{reason}。原文已恢复到输入框。',
+  'rerun.notice.replayFailed': '重新生成失败：{reason}',
+  'rerun.replay.notLoaded': '分叉出的会话没有载入',
+  'rerun.replay.notIdle': '分叉出的会话正在运行',
+  'rerun.replay.notQueued': '排队消息里没有原消息',
   'rerun.notice.forked': '已从「{title}」第 {turn} 轮之前分叉，原会话保留。',
   'rerun.notice.forkedNoTitle': '已从第 {turn} 轮之前分叉，原会话保留。',
   'rerun.disconnected': '和 DSH 的连接已断开',
@@ -61,12 +67,16 @@ const RERUN_EN = {
   'rerun.edit': 'Edit message: resend in the forked session after editing',
   'rerun.working': 'Forking…',
   'rerun.reason.running': 'The session is running. Resend after it finishes.',
-  'rerun.reason.attachments': "This turn's message has images, files, @ references or skills, so it cannot be resent",
+  'rerun.reason.attachments': "This turn's message has images, files, @ references or skills, so it can be regenerated but not edited",
   'rerun.reason.steered': 'This turn has messages sent mid-turn, so it cannot be resent',
   'rerun.reason.noFork': 'This session does not support forking, so it cannot be resent',
   'rerun.forkFailed': 'Fork failed: {reason}',
   'rerun.retry': 'Retry',
   'rerun.notice.sendFailed': 'The message was not sent: {reason}. The original text was restored to the input box.',
+  'rerun.notice.replayFailed': 'Regenerate failed: {reason}',
+  'rerun.replay.notLoaded': 'the forked session is not loaded',
+  'rerun.replay.notIdle': 'the forked session is running',
+  'rerun.replay.notQueued': 'the original message is not among the queued messages',
   'rerun.notice.forked': 'Forked from before turn {turn} of "{title}". The original session is kept.',
   'rerun.notice.forkedNoTitle': 'Forked from before turn {turn}. The original session is kept.',
   'rerun.disconnected': 'the connection to DSH is down',
@@ -123,7 +133,8 @@ function rerunHumanInputsOf(snapshot, turnNumber) {
  * 纯函数。
  * @param {object | null | undefined} snapshot useChat 的 ChatSnapshot。
  * @param {string} messageId 这一条助手消息的 id。
- * @returns {{ok: true, turn: object, forkAtSeq: number, text: string} | {ok: false, reason: 'notFound' | 'steered' | 'attachments'}} 结果；notFound 时不渲染按钮。
+ * @returns {{ok: true, turn: object, forkAtSeq: number, text: string | undefined, replay: boolean} | {ok: false, reason: 'notFound' | 'steered'}} 结果；notFound 时不渲染按钮。
+ *   提问带图片、文件、@ 引用或技能时 replay 为 true、text 为 undefined：只能原样重放，不能编辑。
  */
 export function rerunTarget(snapshot, messageId) {
   const miss = reason => ({ ok: false, reason })
@@ -147,11 +158,12 @@ export function rerunTarget(snapshot, messageId) {
   if (questions.length === 0) return miss('notFound')
   if (questions.length > 1 || humans.some(node => node.kind === 'steering')) return miss('steered')
   const question = questions[0].data
-  if ((question.referenceLabels?.length ?? 0) > 0 || (question.skillNames?.length ?? 0) > 0) return miss('attachments')
   const text = rerunTextOf(question.content)
-  if (text === undefined) return miss('attachments')
+  if (text === undefined || (question.referenceLabels?.length ?? 0) > 0 || (question.skillNames?.length ?? 0) > 0) {
+    return { ok: true, turn, forkAtSeq, text: undefined, replay: true }
+  }
   if (text.trim() === '') return miss('notFound')
-  return { ok: true, turn, forkAtSeq, text }
+  return { ok: true, turn, forkAtSeq, text, replay: false }
 }
 
 /**
@@ -164,18 +176,18 @@ function rerunSameTarget(a, b) {
   if (a === b) return true
   if (a?.ok !== b?.ok) return false
   if (a.ok === false) return a.reason === b.reason
-  return (a.forkAtSeq === b.forkAtSeq && a.text === b.text)
+  return (a.forkAtSeq === b.forkAtSeq && a.text === b.text && a.replay === b.replay)
     && (a.turn === b.turn
       || (a.turn?.turn === b.turn?.turn && a.turn?.start?.seq === b.turn?.start?.seq))
 }
 
 /**
  * 把快照查出来的目标和会话状态（useSession、useAccess 读的）合起来，决定这一轮能不能
- * 重发。轮次本身的原因（插过话、带附件）先于环境原因（分叉权限、运行中）：等会话结束
- * 也救不了前两种，悬停提示要写救不了的那一个。纯函数。
+ * 重发。轮次本身的原因（插过话）先于环境原因（分叉权限、运行中）：等会话结束
+ * 也救不了前一种，悬停提示要写救不了的那一个。纯函数。
  * @param {object} target rerunTarget 的结果。
  * @param {{running: boolean, forkAllowed: boolean}} session 会话状态。
- * @returns {{ok: true, turn: object, forkAtSeq: number, text: string} | {ok: false, reason: string}} 合并后的结果。
+ * @returns {{ok: true, turn: object, forkAtSeq: number, text: string | undefined, replay: boolean} | {ok: false, reason: string}} 合并后的结果。
  */
 export function mergeRerunAvailability(target, { running, forkAllowed }) {
   if (target.ok === false) return target
@@ -270,25 +282,77 @@ export async function forkAndResend(deps, request) {
       }
       return { outcome: 'send-failed', childId }
     }
-    const title = deps.titleOf?.(request.sessionId)
-    const params = { turn: String(request.turn) }
-    const notice = typeof title === 'string' && title !== ''
-      ? deps.t('rerun.notice.forked', { ...params, title })
-      : deps.t('rerun.notice.forkedNoTitle', params)
+    await announceFork(deps, request, input)
+    return { outcome: 'sent', childId }
+  })
+}
+
+/**
+ * 提问发出去（或重放）以后的收尾：在子会话的输入框上提示是从哪一轮之前分叉的，按设置归档原会话。
+ * @param {object} deps forkAndResend 的依赖。
+ * @param {{sessionId: string, turn: number, archiveOriginal: boolean}} request 原会话和轮次号。
+ * @param {object | undefined} input 子会话的输入框服务。
+ * @returns {Promise<void>} 收尾完时；提示或归档失败只记日志。
+ */
+async function announceFork(deps, request, input) {
+  const title = deps.titleOf?.(request.sessionId)
+  const params = { turn: String(request.turn) }
+  const notice = typeof title === 'string' && title !== ''
+    ? deps.t('rerun.notice.forked', { ...params, title })
+    : deps.t('rerun.notice.forkedNoTitle', params)
+  try {
+    input?.notify('info', notice)
+  } catch (error) {
+    // 提示发不出去不影响结果：会话已经切过去、提问已经重发。
+    deps.warn?.(`dsh-workbench/rerun: 显示分叉提示失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (request.archiveOriginal) {
     try {
-      input?.notify('info', notice)
+      await deps.archiveSession(request.sessionId)
     } catch (error) {
-      // 提示发不出去不影响结果：会话已经切过去、提问已经重发。
-      deps.warn?.(`dsh-workbench/rerun: 显示分叉提示失败：${error instanceof Error ? error.message : String(error)}`)
+      // 归档失败只记日志：提问已经重发，原会话留着也一样。
+      deps.warn?.(`dsh-workbench/rerun: 归档原会话失败：${error instanceof Error ? error.message : String(error)}`)
     }
-    if (request.archiveOriginal) {
+  }
+}
+
+/** 宿主重放能报的原因（lib/rerun-state.js 的 replayQueuedMessage），各有界面文字 rerun.replay.*。 */
+const REPLAY_REASONS = new Set(['notLoaded', 'notIdle', 'notQueued'])
+
+/**
+ * 分叉出新会话、切过去，请宿主把它继承的那条排队消息原样再投递一次（提问带图片、文件、@ 引用或技能的轮次用，feat#299）。
+ * 分叉点和 forkAndResend 一样，子会话带着还没被领走的原提问；这里不删它也不重发文字，图片、文件、引用和技能都在那条消息里。
+ * 依赖全部注入，测试用假的。分叉失败抛出；重放失败不抛：子会话已经建好并切过去了，在它的输入框上写原因。
+ * @param {object} deps forkAndResend 的依赖，另加 replay（POST /api/dsh-workbench.rerun.replay，回答 {ok} 或 {ok: false, reason}）。
+ * @param {{sessionId: string, atSeq: number, turn: number, archiveOriginal: boolean}} request 坐标（turn 是轮次号，提示文字里用）。
+ * @returns {Promise<{outcome: 'sent' | 'replay-failed', childId: string}>} 结局。
+ * @throws {Error} 分叉失败（fork 或持有子会话失败）时。
+ */
+export async function forkAndReplay(deps, request) {
+  const childId = await deps.fork({ sessionId: request.sessionId, atSeq: request.atSeq, increaseTitle: true })
+  return deps.using(childId, { source: 'workbenchRerun' }, async reference => {
+    await reference.ready
+    deps.openSession(childId)
+    let result
+    try {
+      const rows = await readNextTurnQueue(reference.binding.session, deps.inboxWaitMs ?? INBOX_WAIT_MS)
+      const original = rows.find(row => row.source?.kind === 'user')
+      result = original === undefined ? { ok: false, reason: 'notQueued' } : await deps.replay({ sessionId: childId, messageId: original.id })
+    } catch (error) {
+      result = { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+    const input = deps.inputFor(reference.binding.ctx)
+    if (result?.ok !== true) {
+      const reason = REPLAY_REASONS.has(result?.reason) ? deps.t(`rerun.replay.${result.reason}`) : (result?.message ?? deps.t('rerun.disconnected'))
       try {
-        await deps.archiveSession(request.sessionId)
+        input?.notify('error', deps.t('rerun.notice.replayFailed', { reason }))
       } catch (error) {
-        // 归档失败只记日志：提问已经重发，原会话留着也一样。
-        deps.warn?.(`dsh-workbench/rerun: 归档原会话失败：${error instanceof Error ? error.message : String(error)}`)
+        // 输入框提示不了（conversation 服务没装上之类）：子会话已经打开，没有别的界面可用。
+        deps.warn?.(`dsh-workbench/rerun: 显示重放失败提示失败：${error instanceof Error ? error.message : String(error)}`)
       }
+      return { outcome: 'replay-failed', childId }
     }
+    await announceFork(deps, request, input)
     return { outcome: 'sent', childId }
   })
 }
@@ -305,6 +369,12 @@ export function rerunDepsOf(app) {
     titleOf: id => ctx.sessions?.list?.getSnapshot?.().byId[id]?.displayTitle,
     t: app.t,
     warn: message => { console.warn(message) },
+    replay: async request => {
+      const response = await fetch('api/dsh-workbench.rerun.replay', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request),
+      })
+      return response.json()
+    },
   }
 }
 
@@ -396,6 +466,9 @@ function RerunActions(props) {
   const disabled = blocked || busy
   const open = editing || failure !== undefined
   const blockedText = blocked ? t(`rerun.reason.${view.reason}`) : undefined
+  // 带附件的轮次只能原样重新生成：编辑消息置灰，提示写原因。
+  const editBlocked = blocked || view.replay === true
+  const editBlockedText = blocked ? blockedText : t('rerun.reason.attachments')
   /** 按图标排和对话容器的当前矩形重算浮层位置；找不到容器就按视口当容器。 */
   const remeasure = useCallback(() => {
     const anchor = anchorRef.current
@@ -436,10 +509,10 @@ function RerunActions(props) {
     setLastText(text)
     try {
       const config = await app.rerunConfig.load()
-      await forkAndResend(rerunDepsOf(app), {
-        sessionId, atSeq: view.forkAtSeq, turn: view.turn.turn, text,
-        archiveOriginal: config.archiveOriginal === true,
-      })
+      const request = { sessionId, atSeq: view.forkAtSeq, turn: view.turn.turn, archiveOriginal: config.archiveOriginal === true }
+      // 提问带附件的轮次没有可重发的文字（view.text 是 undefined），原样重放继承的排队消息。
+      if (text === undefined) await forkAndReplay(rerunDepsOf(app), request)
+      else await forkAndResend(rerunDepsOf(app), { ...request, text })
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
     } finally {
@@ -465,11 +538,11 @@ function RerunActions(props) {
         'aria-disabled': disabled || undefined, 'aria-busy': busy || undefined,
         'data-unavailable': blocked || undefined, onClick: blocked ? undefined : () => { void run(view.text) },
       }, icon(ui.IconRefreshOutlineRegular))),
-    h(ui.Tooltip, { label: busy ? t('rerun.working') : (blocked ? blockedText : t('rerun.edit')), side: 'bottom' },
+    h(ui.Tooltip, { label: busy ? t('rerun.working') : (editBlocked ? editBlockedText : t('rerun.edit')), side: 'bottom' },
       h('button', {
         type: 'button', className: 'dwb-rr-act', 'aria-label': t('rerun.action.edit'),
-        'aria-disabled': disabled || undefined, 'aria-expanded': editing || undefined,
-        'data-unavailable': blocked || undefined, onClick: blocked ? undefined : startEdit,
+        'aria-disabled': disabled || editBlocked || undefined, 'aria-expanded': editing || undefined,
+        'data-unavailable': editBlocked || undefined, onClick: editBlocked ? undefined : startEdit,
       }, icon(ui.IconEditOutlineRegular))),
     open ? h('span', {
       className: 'dwb-rr-pop', ref: popRef, role: 'group', 'aria-label': t('rerun.editor.label'),
