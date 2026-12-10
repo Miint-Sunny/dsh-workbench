@@ -34,6 +34,8 @@ function ModelsPage({ app }) {
   const [saved, setSaved] = useState(undefined)
   const rootRef = useRef(null)
   useEffect(() => { if (snapshot.status === 'idle') void app.store.load() }, [snapshot.status])
+  // 页面打开时读一次能力数据（不联网）：「获取可用模型」新加的行按它预填。
+  useEffect(() => { void app.store.loadCapabilities?.() }, [])
   useEffect(() => {
     if (saved === undefined) return undefined
     const timer = setTimeout(() => setSaved(undefined), 6000)
@@ -62,8 +64,9 @@ function ModelsPage({ app }) {
 /**
  * 模型设置页的入口（原来独立插件的入口）：词典、样式、数据、推送刷新、账号登录、导航去重和设置页注册，都登记在 ctx 上。
  * @param {object} ctx 子 fiber 的客户端上下文，已注入 MODEL_SETTINGS_INJECT。
+ * @param {{ store?: object }} [workbench] 工作台网页端的入口上下文；它的 store 是功能清单，模型页的「切换模型时提示」开关用它判断那一行开没开。
  */
-function applyModelSettingsClient(ctx) {
+function applyModelSettingsClient(ctx, workbench) {
   ctx.effect(() => ctx.locale.register(NS, { zh: MODEL_SETTINGS_ZH, en: MODEL_SETTINGS_EN }), 'dsh-model-settings: dictionaries')
   mountModelSettingsStyle(ctx)
   const t = ctx.locale.bind(NS)
@@ -76,7 +79,7 @@ function applyModelSettingsClient(ctx) {
     writeText: text => navigator.clipboard.writeText(text),
   })
   // memory：同一次打开 DSH 里记住模型页上次选的分类。
-  const app = { ctx, store, ops: store.operations, schema: store.schema, t, memory: {}, account }
+  const app = { ctx, store, ops: store.operations, schema: store.schema, t, memory: {}, account, features: workbench?.store }
   // 别处改了设置、凭据或提供商时自动刷新，不轮询。
   ctx.effect(() => {
     const refresh = () => { store.refreshIfLoaded() }
@@ -118,6 +121,6 @@ function applyModelSettingsClient(ctx) {
  * @returns {() => void} 撤销函数。
  */
 function applyModelSettings(app) {
-  const fiber = app.ctx.inject(MODEL_SETTINGS_INJECT, inner => applyModelSettingsClient(inner))
+  const fiber = app.ctx.inject(MODEL_SETTINGS_INJECT, inner => applyModelSettingsClient(inner, app))
   return () => { fiber.dispose() }
 }

@@ -4,6 +4,11 @@ const STYLE = `
 .dms { display: flex; flex-direction: column; gap: 12px; max-width: 720px; color: var(--dsw-alias-label-primary); container-type: inline-size; min-width: 0; }
 .dms * { box-sizing: border-box; }
 .dms-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
+/* 标题行：左边标题，右边「切换模型时提示」的文字加开关（只有那一行开着时才有）。这一页只有右边的列表滚动，标题行固定不动。
+   标题不换行、不被右边挤扁；右边只占自己需要的宽度（放不下时文字自己换行，开关不缩）。 */
+.dms-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dms-head .dms-title { flex: none; white-space: nowrap; }
+.dms-prompt { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .dms-intro { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
 .dms-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 .dms-ok { color: var(--dsw-alias-state-success-primary); }
@@ -196,6 +201,38 @@ const STYLE = `
 @media (max-width: 600px) {
   .dms-prow { grid-template-columns: minmax(0, 1fr) 28px; gap: 4px 10px; }
   .dms-prow .dms-caps { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+}
+/* 「更新能力数据」（feat#301）：入口在模型页标题行右边、「切换模型时提示」开关左边；详情页在标题行右边。 */
+.dms-head-side { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+/* 详情页标题行右边有操作时，名字一块让出位置，按钮靠右。 */
+.dms-headrow > .dms-main { flex: 1 1 auto; }
+.dms-head-side > :not(.dms-prompt) { flex: none; }
+.dms-head-side > .dms-prompt { flex: 0 1 auto; min-width: 0; }
+.dms-ico.dms-sm { width: 20px; height: 20px; border-radius: 6px; font-size: 12px; }
+/* 改动清单的对话框：宽度和滚动区照「选择模型」那一个。内容挂在 body 下，不在 .dms 里面，所以类名都不靠 .dms。 */
+.dms-cdlg.dms-cdlg { width: min(640px, 100%); max-height: 100%; }
+.dms-cbody, .dms-cbody * { box-sizing: border-box; }
+.dms-cbody { display: flex; flex-direction: column; gap: 12px; min-width: 0; font-size: 13px; color: var(--dsw-alias-label-primary); }
+.dms-clist { display: flex; flex-direction: column; gap: 12px; max-height: min(46vh, 380px); overflow-y: auto; margin: 0 -8px; padding: 0 8px; }
+.dms-cgrp { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dms-cghead { display: flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 4px; }
+.dms-cgname { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 22px; font-weight: 500; }
+.dms-cgmeta { margin-left: auto; flex: none; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dms-crow { display: grid; grid-template-columns: minmax(0, 1.4fr) 88px minmax(0, 1fr) 16px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 8px;
+  border-radius: var(--dsw-radius-md); font-size: 13px; line-height: 20px; }
+.dms-cmodel { color: var(--dsw-alias-label-primary); }
+.dms-cfield { color: var(--dsw-alias-label-secondary); }
+.dms-cold { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.dms-carrow { color: var(--dsw-alias-label-caption); }
+.dms-cnew { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.dms-cunk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; align-items: center; padding: 6px 8px; font-size: 13px; line-height: 20px; }
+.dms-cunkp { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dsw-alias-label-secondary); }
+.dms-cempty { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; }
+.dms-cempty-title { margin: 0; font-size: 14px; line-height: 22px; font-weight: 500; }
+/* 窄窗口：模型一行，字段和值一行。 */
+@media (max-width: 600px) {
+  .dms-crow { grid-template-columns: 76px minmax(0, 1fr) 16px minmax(0, 1fr); gap: 4px 8px; }
+  .dms-cmodel { grid-column: 1 / -1; }
 }
 .dms-banner { background: var(--dsw-alias-bg-module-platform); border-radius: var(--dsw-radius-lg); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .dms-btn-danger { color: var(--dsw-alias-state-error-primary); }

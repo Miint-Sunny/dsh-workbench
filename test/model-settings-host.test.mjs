@@ -23,6 +23,7 @@ const { apply: applyRoot } = await import('../lib/index.js')
 const { enabledFeatures } = await import('../lib/features.js')
 
 const ROUTES = ['catalog-protocols', 'check', 'default-model', 'discover']
+const CAPABILITY_ROUTES = ['/api/dsh-workbench.model-capabilities', '/api/dsh-workbench.model-capabilities/refresh']
 
 /** 假的插件上下文：effect 收下注销函数，inject 直接给出带 connection 的作用域；disposeAll 对应插件页关掉这一行。 */
 function fakeContext(services = {}) {
@@ -65,17 +66,30 @@ test('模型设置这一行：apply 后 /api/dsh-workbench.features 列出 model
   root.ctx.disposeAll()
 })
 
-test('模型设置的四个接口挂在 /api/dsh-workbench.model-settings.* 下，独立插件的 /api/dsh-model-settings.* 不再注册；撤下这一行时一起撤掉', async () => {
+test('模型设置的接口挂在 /api/dsh-workbench.model-settings.* 与 /api/dsh-workbench.model-capabilities* 下，独立插件的 /api/dsh-model-settings.* 不再注册；撤下这一行时一起撤掉', async () => {
   const { ctx, routes } = fakeContext({ llm: undefined })
   modelSettings.apply(ctx)
-  assert.deepEqual([...routes.keys()].sort(), ROUTES.map(name => `/api/dsh-workbench.model-settings.${name}`))
+  assert.deepEqual([...routes.keys()].sort(), [...CAPABILITY_ROUTES, ...ROUTES.map(name => `/api/dsh-workbench.model-settings.${name}`)].sort())
   assert.equal([...routes.keys()].some(path => path.startsWith('/api/dsh-model-settings.')), false)
   for (const name of ROUTES) assert.deepEqual(routes.get(`/api/dsh-workbench.model-settings.${name}`).methods, ['POST'])
+  assert.deepEqual(routes.get('/api/dsh-workbench.model-capabilities').methods, ['GET'])
+  assert.deepEqual(routes.get('/api/dsh-workbench.model-capabilities/refresh').methods, ['POST'])
   // DSH 的模型服务不在时照样回答 JSON，说明原因。
   const answer = await routes.get('/api/dsh-workbench.model-settings.check').fetch(new Request('http://x/api', { method: 'POST', body: JSON.stringify({ provider: 'google', model: 'm' }) }))
   assert.equal(answer.status, 503)
   assert.equal((await answer.json()).ok, false)
   ctx.disposeAll()
+  assert.equal(routes.size, 0)
+})
+
+test('模型设置行配置：Standard Schema 校验默认通过，非法配置返回 issues 且 apply 拒绝加载', () => {
+  const ok = modelSettings.Config['~standard'].validate({})
+  assert.equal(ok.issues, undefined)
+  assert.deepEqual(ok.value, modelSettings.DEFAULT_MODEL_SETTINGS_CONFIG)
+  const bad = modelSettings.Config['~standard'].validate({ capabilitiesTimeoutMs: 1 })
+  assert.ok(Array.isArray(bad.issues) && bad.issues.length > 0)
+  const { ctx, routes } = fakeContext()
+  assert.throws(() => modelSettings.apply(ctx, { capabilitiesMaxBytes: 10 }), /capabilitiesMaxBytes/)
   assert.equal(routes.size, 0)
 })
 

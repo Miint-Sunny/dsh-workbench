@@ -118,8 +118,8 @@ test('builds seven standalone packages from every row and preserves disabled fla
 test('「设置」小包带模型设置和 OpenCode 会话 ID 两行、lib/model-settings 的全部宿主文件和网页部分；别的小包都没有', t => {
   const output = join(scratch(t), 'packs')
   const hosts = walk('lib/model-settings')
-  // feat#290 加了能力数据的两个文件（capabilities.js、capabilities-models-dev.js）。
-  assert.equal(hosts.length, 10)
+  // feat#290 加了 capabilities.js、capabilities-generated.js；feat#301 加了共享抓取与缓存模块 capabilities-source.js、capabilities-store.js。
+  assert.equal(hosts.length, 12)
   for (const { name, dir } of buildPacks({ output })) {
     const settings = name === '@miint-sunny/dsh-workbench-settings'
     const patch = readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')
@@ -362,8 +362,8 @@ test('npm run packs：一条命令出八个 tgz；npm run build 的产物和整�
       const english = fileOf(tarballs[name], 'README.en.md')
       assert.match(readme, /\[English\]\(README.en.md\)/)
       assert.match(english, /\[中文\]\(README.md\)/)
-      assert.match(readme, /Windows 还不支持/)
-      assert.match(english, /Windows is not supported yet/)
+      assert.match(readme, /支持 macOS 和 Windows/)
+      assert.match(english, /Supports macOS and Windows/)
       assert.equal(english.includes('## Third-party sources'), credited(slug), name)
       for (const row of pack.rows) assert(english.includes('| `dsh-workbench-' + row + '` |'), name + ' en ' + row)
       for (const [lang, document] of [['zh', readme], ['en', english]]) {

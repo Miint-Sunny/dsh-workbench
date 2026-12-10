@@ -56,12 +56,21 @@ const CSS = `
 .dwb-notify-info{background:var(--dsw-alias-bg-layer-3);border-radius:12px;padding:10px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 `
 
+/**
+ * 回答和提问下方的图标排（官方 ui-chat 的 MessageIconActions，排是带 data-clock 的 div）：官方按钮之间隔 8px，这里收到 2px；回答排最后的时间那一格（用量和时间）离前面的按钮 4px，格内间隔 6px。
+ * 工作台加进这一排的按钮组（rerun 的 .dwb-rr）用同一个 --dwb-icon-gap，排里每个按钮之间都一样宽。选择器带元素名，比官方的单个类名优先。
+ */
+const ICON_ROW_CSS = `
+div[data-clock]{--dwb-icon-gap:2px;gap:var(--dwb-icon-gap)}
+div[data-clock='end'] > span:last-child{margin-left:4px;gap:6px}
+`
+
 /** 把样式挂到文档上；返回移除函数。 */
 function mountStyle(ctx) {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.plugin = 'dsh-workbench'
-    style.textContent = CSS
+    style.textContent = CSS + ICON_ROW_CSS
     document.head.appendChild(style)
     return () => { style.remove() }
   }, 'dsh-workbench: styles')

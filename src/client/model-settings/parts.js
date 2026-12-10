@@ -77,14 +77,18 @@ function State({ status }) {
   return h('span', { className: 'dms-state', 'data-tone': status.tone }, status.text)
 }
 
-/** 详情页和填写页顶上的一行：图标、名字和标签、域名，下面可以再接一行状态。 */
-function HeadRow({ meta, name, tags, domain, children }) {
-  return h('div', { className: 'dms-row', style: { flexWrap: 'nowrap', alignItems: 'flex-start', minWidth: 0 } },
+/**
+ * 详情页和填写页顶上的一行：图标、名字和标签、域名，下面可以再接一行状态。
+ * @param {object} [side] 标题行右边的操作（详情页的「更新能力数据」）；不给时右边空着。
+ */
+function HeadRow({ meta, name, tags, domain, side, children }) {
+  return h('div', { className: side === undefined || side === null ? 'dms-row' : 'dms-row dms-headrow', style: { flexWrap: 'nowrap', alignItems: 'flex-start', minWidth: 0 } },
     h(Icon, { meta, size: 'lg' }),
     h('div', { className: 'dms-main' },
       h('h2', { className: 'dms-title dms-name', style: { fontSize: '16px' } }, name, tags.map(tag => h('span', { key: tag, className: 'dms-tag' }, tag))),
       domain === undefined ? null : h('span', { className: 'dms-meta' }, domain),
-      children))
+      children),
+    side)
 }
 
 function Crumb({ label, onClick }) {

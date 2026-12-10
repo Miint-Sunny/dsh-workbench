@@ -647,11 +647,15 @@ function RerunConfigEntry(props) {
 
 // ---------- 挂载 ----------
 
-/** 本功能自己的样式（style.js 是共用文件，别的分支同时在改，不往里加）。 */
+/**
+ * 本功能自己的样式（style.js 是共用文件，别的分支同时在改，不往里加）。
+ * 两个按钮照 DSH 回答图标排（ui-chat 的 MessageIconActions）的尺寸：按钮 28px、图标 17px，随 --dsh-content-font-delta 放大。
+ * 两个按钮之间用根行给整排定的间隔 --dwb-icon-gap（style.js 的 ICON_ROW_CSS），和排里其他按钮之间一样；没有这个变量时照官方 8px。
+ */
 const RERUN_CSS = `
-.dwb-rr{display:inline-flex;gap:2px;align-items:center}
-.dwb-rr-act{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:6px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.dwb-rr-act svg{width:17px;height:17px}
+.dwb-rr{display:inline-flex;gap:var(--dwb-icon-gap, 8px);align-items:center}
+.dwb-rr-act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.dwb-rr-act svg{width:calc(17px + var(--dsh-content-font-delta, 0px));height:calc(17px + var(--dsh-content-font-delta, 0px))}
 .dwb-rr-act:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .dwb-rr-act[aria-disabled=true]{cursor:default;opacity:.4}
 .dwb-rr-act[aria-disabled=true]:hover{background:transparent;color:var(--dsw-alias-label-tertiary)}

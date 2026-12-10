@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { apiKeyFailure, requestUrlPreview, routeIdFailure, routeIdFromName } from '../src/client/model-settings/keys.js'
 import { deriveKeyRef } from '../lib/model-settings/key-ref.js'
 import { adoptCandidate, discoveryFailure, formatCapacity, inputTypesOf, parseCapacity, patchModel, pathOps, pickCheckModel, validateModels, validateReasoningEfforts, withInputTypes } from '../src/client/model-settings/models.js'
-import { FAMILIES, entriesIn, pickerEntries, routeMeta, searchEntries } from '../src/client/model-settings/catalog.js'
+import { FAMILIES, PRESETS, entriesIn, pickerEntries, routeMeta, searchEntries } from '../src/client/model-settings/catalog.js'
 import { catalogFactsOf, joinDirectory, keyRefOf, providerUsable, rowStatus } from '../src/client/model-settings/status.js'
 import { MODEL_SETTINGS_EN as en, MODEL_SETTINGS_ZH as zh } from '../src/client/model-settings/copy.js'
 import { addPickedModels, defaultModelPickerTab, modelPickerEntries, modelPickerView, removeModelsById } from '../src/client/model-settings/models.js'
@@ -59,6 +59,10 @@ test('容量可以写 256K、1M，写回时用最短的写法', () => {
   assert.equal(formatCapacity(128_000), '128K')
   assert.equal(formatCapacity(1_000_000), '1M')
   assert.equal(formatCapacity(131_072), '131072')
+})
+
+test('fix#332 预设的模型行不带 maxTokens：预设是建议填入的，用户自己填的除外', () => {
+  for (const preset of PRESETS) for (const model of preset.models ?? []) assert.equal('maxTokens' in model, false, `${preset.route} ${model.id}`)
 })
 
 test('模型校验按行报出第一处错误', () => {
@@ -229,7 +233,7 @@ test('打开选择器先看哪个标签页：有没加的就看没加的，都�
   assert.equal(defaultModelPickerTab(modelPickerEntries(pickerCandidates, [...pickerCandidates.map(candidate => ({ id: candidate.id })), { id: 'own-x' }])), 'all')
 })
 
-test('添加只加没加过的、保持原顺序、带上提供商公布的容量和输入类型；删除按 ID，已有的行不动', () => {
+test('添加只加没加过的、保持原顺序、带上提供商公布的上下文窗口和输入类型（不带最大输出）；删除按 ID，已有的行不动', () => {
   const rows = [{ id: 'b-pro', name: 'edited' }]
   const entries = modelPickerEntries(pickerCandidates, rows)
   const next = addPickedModels(rows, entries, 'pi-ai')

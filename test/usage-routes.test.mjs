@@ -100,3 +100,34 @@ test('双周比较独立于近 N 天展示范围',()=>{
   assert.equal(out.cmp.find(r=>r.label==='requests').a,2)
   assert.ok(out.cmp.find(r=>r.label==='cost').a>0)
 })
+
+test('一个会话每轮的首 token、输出速度和估算费用：首 token 和输出用时只看主请求，费用含重试尝试，压缩不属于某一轮；会话不在摘要里时为空',()=>{
+  assert.equal(typeof overview.buildTurns,'function')
+  const t=Date.parse('2026-11-06T12:00:00Z') // 北京时间 20:00，闲时
+  const row=(fields)=>({s:'S1',t,m:'deepseek-v4-flash',p:'deepseek-official',input:0,rd:0,wr:0,out:0,ttft:null,dur:null,dec:null,kind:'main',turn:1,...fields})
+  const d={session:{s:'S1'},rows:[
+    row({input:1e6,out:1e6,ttft:800,dur:3000,dec:2000}),
+    row({kind:'attempt',input:1e6}),
+    row({input:1e6,out:500,ttft:600,dur:900,dec:null}),
+    row({turn:2,m:'unknown-model',input:10,out:10,ttft:400,dec:1000}),
+    row({turn:null,kind:'compaction',input:1e6}),
+  ]}
+  const out=overview.buildTurns([d],config,{session:'S1'})
+  assert.deepEqual(out.turns.map(x=>({...x,c:Math.round(x.c*1e6)/1e6})),[
+    {turn:1,steps:2,ttftMs:1400,ttftSteps:2,decodeMs:2000,decodeTokens:1e6,c:1+4+1+1+.002,priced:true},
+    {turn:2,steps:1,ttftMs:400,ttftSteps:1,decodeMs:1000,decodeTokens:10,c:0,priced:false},
+  ])
+  assert.deepEqual(overview.buildTurns([d],config,{session:'other'}),{turns:[]})
+})
+
+test('每轮统计的路由只收一个会话 ID',async()=>{
+  const registered=[],scope={connection:{fetch:{register:r=>{registered.push(r);return()=>{}}}}}
+  let reads=0
+  routes.applyUsageRoutes(scope,{store:{async refresh(){reads++;return[]},unreadable:()=>0},getConfig:()=>config,now:()=>now})
+  const turns=registered.find(r=>r.path==='/api/dsh-workbench.usage.turns')
+  assert.ok(turns)
+  for(const query of ['','session=','session=a%20b','session=a&session=b','session=a&extra=1',`session=${'x'.repeat(201)}`]) assert.equal((await turns.fetch(new Request(`http://localhost${turns.path}?${query}`))).status,400,query)
+  assert.equal(reads,0)
+  assert.deepEqual(await (await turns.fetch(new Request(`http://localhost${turns.path}?session=4260428b-4bcc-4b92-bd7c-c42c31a0774d`))).json(),{turns:[]})
+  assert.equal(reads,1)
+})

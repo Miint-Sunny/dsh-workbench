@@ -133,6 +133,44 @@ dsh plugin --profile desktop add --save-exact \
 
 每次发给模型的内容先以 DSH 的 `session/title-llm-request` 事件记进会话日志，标题提供方记为 `dsh-session-title-headtail`。原来的独立插件 dsh-session-title-headtail 的行 ID 是 `session-title-headtail`，按旧行 ID 写在 profile 里的配置不会跟过来，要改用新行 ID。
 
+## 模型设置
+
+`dsh-workbench-model-settings` 行支持以下可选配置项，控制「更新能力数据」按需现抓能力数据时的请求与校验上限；在「插件」页这一行的「配置」中设置，或在 profile 的 `cordis.patch.yml` 中按行 ID 配置：
+
+```yaml
+- id: dsh-workbench-model-settings
+  config:
+    capabilitiesTimeoutMs: 20000
+    capabilitiesMaxBytes: 16777216
+    capabilitiesMinModels: 1
+```
+
+| 配置项 | 默认 | 允许范围 | 含义 |
+| --- | --- | --- | --- |
+| `capabilitiesTimeoutMs` | `20000` | `100`–`300000`（整数） | 单个来源抓取的超时时间（毫秒） |
+| `capabilitiesMaxBytes` | `16777216`（16 MiB） | `1024`–`67108864`（64 MiB，整数） | 单个来源响应体的字节上限 |
+| `capabilitiesMinModels` | `1` | `1`–`100000`（整数） | `models.dev` 追踪提供商中至少需要解析出的有效模型数 |
+
+存在未知字段、非整数或越界数值时校验失败。`GET /api/dsh-workbench.model-capabilities` 尝试读取 `$DSH_HOME/dsh-workbench/model-capabilities.json`，只有数据结构校验通过、来源标记为 `"live"` 且 `generated` 时间戳严格晚于随包数据时才使用它；文件缺失、损坏、不合格或不够新均回退到随包数据。插件启动与 `GET` 路由均不联网。
+
+只有用户在模型页或提供商详情页点击「更新能力数据」触发 `POST /api/dsh-workbench.model-capabilities/refresh` 时，宿主才并发向固定的白名单地址 `https://models.dev/api.json` 与 `https://openrouter.ai/api/v1/models` 发起请求（拒绝 HTTP 重定向；并发请求合并为一次抓取）。单路请求或响应读取失败会取消仍在进行中的另一路，数据集校验在两路均返回后运行。校验通过后才原子写入上述缓存文件；POST 失败时返回错误且不替换旧缓存（超时为 504，上游错误、大小超限、非法 JSON、不允许的重定向或校验失败为 502，缓存写入等内部错误为 500）。界面另走 `GET` 回退读取当前生效数据，若 `GET` 也失败则改用随包数据；「获取可用模型」预填同样在模型页打开时通过 `GET` 读取当前生效的这一份。
+
+## 切换模型提示
+
+`dsh-workbench-model-switch` 行支持可选的 `minReloadTokens` 配置项：换模型后要重新读入的量小于它就不显示抽屉。默认 20000，必须是不小于 0 的整数。要改时在「插件」页这一行的「配置」中设置，或在 profile 的 `cordis.patch.yml` 中按行 ID 配置：
+
+```yaml
+- id: dsh-workbench-model-switch
+  config:
+    minReloadTokens: 50000
+```
+
+要重新读入的量取自 DSH 的上下文占用投影（`contextPressure` 的 `projectedTokens`）：最近一次请求的输入 token，加上之后会话表面的增减；会话压缩过就减去被压掉的部分、加上总结的大小。拿不到这个数字时（还没有带用量的请求）不比较门槛，照旧显示抽屉。网页端从宿主路由 `GET /api/dsh-workbench.model-switch.config` 读门槛，读不到时同样照旧显示。
+
+在会话事件窗口中识别到最近一次影响上下文的是压缩且之后还没有带用量的请求时，才尝试对 `projectedTokens` 做比例校正（因里面减掉的被压部分用的是 DSH 自己的估算 `compaction/summary` / `compaction/prune` 的 `shadowedTokenCount`，估算比实际少算时数字会虚高）：按「上次请求的实际输入（`pressureTokens`）÷ 同一时刻 DSH 的估算」的比例校正被压掉的部分，同一时刻的估算 = 现在的估算（`contextBreakdown` 的 `systemTokens`、`toolsTokens`、`messageTokens` 之和）减去压完之后的增减（`projectedTokens − pressureTokens`）。这是 DSH 的 token 计量方式造成的，插件只在抽屉里绕开，不改 DSH 本身。没有识别到这次压缩（包括读不到会话事件窗口）时，使用有效的 `projectedTokens`。无论哪条路径得不到可靠估算（缺少或无效的 `projectedTokens`，或需要校正时缺少 `shadowedTokenCount`、`contextBreakdown` 等校正数据），都当作拿不到可靠数字：正文改用不带数字的那句，门槛不比较，照旧显示。
+
+点击「压缩」后，若这次 `compaction/end` 带回总结不比原文短的错误（客户端读不到会话事件时，若压缩前估算的要重新读入的量小于 2000 也按此处理），抽屉改为只显示「前面可压缩的内容短于压缩所需长度，无需压缩。」，约 4 秒后收起，并在当前窗口内不再为这一对模型显示；换到另一对模型时清除上一对的报错与该说明。
+
 ## 旧安装
 
 新安装无需生成预设包。如果以前安装过独立的预设生成包，先备份 profile，再停用或卸载旧包，避免旧预设声明覆盖运行时预设。保留旧备份，确认代码模式和全开模式加载后再自行清理。旧包名和安装位置因安装来源不同，请向提供旧安装包的人确认。

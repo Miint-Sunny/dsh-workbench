@@ -133,6 +133,44 @@ Every option of the `dsh-workbench-session-title` row has a default, and the ful
 
 Everything sent to the model is first logged as DSH's `session/title-llm-request` event, with the title provider recorded as `dsh-session-title-headtail`. The standalone dsh-session-title-headtail plugin used the row ID `session-title-headtail`; configuration written in the profile under the old row ID does not carry over, so use the new row ID.
 
+## Model settings
+
+The `dsh-workbench-model-settings` row accepts optional settings that bound live capability fetches triggered by Update capability data. Configure them via Configure on this row in Plugins, or by row ID in the profile `cordis.patch.yml`:
+
+```yaml
+- id: dsh-workbench-model-settings
+  config:
+    capabilitiesTimeoutMs: 20000
+    capabilitiesMaxBytes: 16777216
+    capabilitiesMinModels: 1
+```
+
+| Option | Default | Allowed range | Meaning |
+| --- | --- | --- | --- |
+| `capabilitiesTimeoutMs` | `20000` | `100`–`300000` (integer) | Timeout per source fetch in milliseconds |
+| `capabilitiesMaxBytes` | `16777216` (16 MiB) | `1024`–`67108864` (64 MiB, integer) | Maximum response size per source in bytes |
+| `capabilitiesMinModels` | `1` | `1`–`100000` (integer) | Minimum valid models parsed from tracked providers on `models.dev` |
+
+Unknown fields, non-integers or out-of-range values fail validation. `GET /api/dsh-workbench.model-capabilities` attempts to read `$DSH_HOME/dsh-workbench/model-capabilities.json` and uses it only when schema validation passes, `source` is `"live"` and its `generated` timestamp is strictly newer than the bundled dataset date; missing, corrupted, invalid or non-newer files fall back to the bundled dataset. Neither plugin startup nor `GET` makes network requests.
+
+Only when the user clicks Update capability data on the Models page or an editable provider's detail page (`POST /api/dsh-workbench.model-capabilities/refresh`) does the host fetch from the fixed allowlisted endpoints `https://models.dev/api.json` and `https://openrouter.ai/api/v1/models` (rejecting HTTP redirects and merging concurrent clicks into one request). A single-source request or stream/JSON read failure cancels the other in-flight request; dataset validation runs after both sources return. Only when validation succeeds is the cache file written atomically; a failed POST returns an error without replacing the previous cache (504 on timeout; 502 on upstream HTTP status, size limit, malformed JSON, disallowed redirect or validation failure; 500 on internal errors such as cache write failure). The UI separately falls back to `GET`, using the bundled dataset if `GET` also fails; Fetch available models prefill also reads the active dataset via `GET` when the Models page opens.
+
+## Model switch prompt
+
+The `dsh-workbench-model-switch` row accepts an optional `minReloadTokens` option: the drawer is not shown when the amount that has to be re-read after switching models is below it. It defaults to 20000 and must be an integer of at least 0. To change it, use Configure on this row in Plugins, or configure it by row ID in the profile `cordis.patch.yml`:
+
+```yaml
+- id: dsh-workbench-model-switch
+  config:
+    minReloadTokens: 50000
+```
+
+The amount to re-read comes from DSH's context pressure projection (`projectedTokens` of `contextPressure`): the input tokens of the latest request plus later changes to the session surface; after a compaction the shadowed part is subtracted and the summary size is added. When that number is unavailable (no request with usage yet), the threshold is not compared and the drawer is shown as before. The web client reads the threshold from the host route `GET /api/dsh-workbench.model-switch.config`; when it cannot be read, the drawer is shown as before as well.
+
+Proportional scaling is attempted only when a compaction is recognized in the session event window with no subsequent request with usage (because the shadowed part subtracted inside `projectedTokens` is DSH's own estimate, `shadowedTokenCount` of `compaction/summary` and `compaction/prune`, which inflates the number when that estimate is lower than the real input): the drawer scales the shadowed part by the ratio of the real input of the last request (`pressureTokens`) to DSH's estimate at that same moment, where the estimate at that moment is the current estimate (the sum of `systemTokens`, `toolsTokens` and `messageTokens` of `contextBreakdown`) minus the change after the compaction (`projectedTokens − pressureTokens`). This comes from how DSH meters tokens; the plugin only works around it inside the drawer and does not change DSH itself. When no compaction is recognized (including when the session event window cannot be read), valid `projectedTokens` is used instead. Whenever either path fails to produce a reliable estimate (missing or invalid `projectedTokens`, or incomplete scaling inputs such as `shadowedTokenCount` or `contextBreakdown` when scaling is needed), the number counts as unavailable: the body uses the sentence without a number, the threshold is skipped, and the drawer is shown as before.
+
+When Compact ends with the error indicating the summary is not smaller than the shadowed content (or when session events cannot be read and the pre-compaction reload estimate is below 2000), the drawer switches to showing only the one-line notice ("The compactable part of the conversation is shorter than compaction needs, so there is no need to compact."), closes after about 4 seconds, and stops appearing for that model pair in the current window; switching to another pair clears any error or notice from the previous pair.
+
 ## Older installations
 
 New installations need no generated preset package. If you previously installed a separate generated preset package, back up your profile, then disable or remove that package so its declarations no longer override the runtime presets. Keep your backup until Code mode and Full mode load successfully. Old package names and locations vary by distribution; ask the person who provided that installation if needed.

@@ -260,8 +260,8 @@ function packReadme({ name, pack, full, rows, titles, rootMeta, notice, lang }) 
     zh ? `DSH 工作台的「${pack.title.zh}」单装包，在「插件」页显示为「${rootMeta.title}」。版本 ${full.version}，仅包含下表中的功能。`
       : `The ${pack.title.en} package of DSH Workbench, shown as “${rootMeta.title}” on the Plugins page. Version ${full.version}; includes only the features below.`, '',
     zh ? '## 使用要求' : '## Requirements', '',
-    zh ? `要求 DSH 桌面端 \`${full.engines.dsh}\`。目前只支持 macOS；Windows 还不支持。安装 tgz 无需构建。`
-      : `Requires DSH desktop \`${full.engines.dsh}\`. Currently supports macOS only; Windows is not supported yet. Installing a tgz requires no build.`, '',
+    zh ? `要求 DSH 桌面端 \`${full.engines.dsh}\`。支持 macOS 和 Windows（Windows 验证的是整包，平台限制与还没在 Windows 上验过的功能见工作台整包 README）；部分功能只在 macOS 可用（见下方「已知限制」）。安装 tgz 无需构建。`
+      : `Requires DSH desktop \`${full.engines.dsh}\`. Supports macOS and Windows (Windows verification covered the full package; see the full Workbench README for platform limits and items not yet verified on Windows); some features are macOS only (see Known limitations below). Installing a tgz requires no build.`, '',
     zh ? '## 安装' : '## Installation', '',
     zh ? `目前尚未发布到 npm。到 [GitHub Releases](${repository}/releases) 下载 tgz，保存到本机后，在 DSH「插件」页选择「添加插件」，填写文件的绝对路径。也可完全退出 DSH 后使用 App 自带的 dsh：`
       : `Not published to npm yet. Download the tgz from [GitHub Releases](${repository}/releases) and save it locally, then open Plugins → Add plugin in DSH and enter its absolute path. Alternatively, fully quit DSH and use the App-bundled dsh:`, '',
@@ -291,8 +291,8 @@ function packReadme({ name, pack, full, rows, titles, rootMeta, notice, lang }) 
     zh ? '完整功能说明见工作台整包随附的 README。'
       : 'For full feature details, see the README supplied with the full Workbench package.', '',
     zh ? '## 问题反馈' : '## Feedback', '',
-    zh ? `在 [GitHub Issues](${full.bugs.url}) 报告问题。熟人试用时，也可以直接联系提供插件的人。请附 DSH App 版本、包名和版本、macOS 版本及芯片、操作步骤、实际与预期结果，以及未加载的行和完整报错或截图。不要提交密钥、令牌、凭据或私人聊天。`
-      : `Report problems through [GitHub Issues](${full.bugs.url}). During private testing, you can also contact the person who provided the plugin. Include the DSH App version, package name and version, macOS version and chip, steps, actual and expected results, unloaded rows and full errors or screenshots. Do not include keys, tokens, credentials or private conversations.`, '',
+    zh ? `在 [GitHub Issues](${full.bugs.url}) 报告问题。熟人试用时，也可以直接联系提供插件的人。请附 DSH App 版本、包名和版本、系统版本与架构（macOS 版本及芯片，或 Windows 版本）、操作步骤、实际与预期结果，以及未加载的行和完整报错或截图。不要提交密钥、令牌、凭据或私人聊天。`
+      : `Report problems through [GitHub Issues](${full.bugs.url}). During private testing, you can also contact the person who provided the plugin. Include the DSH App version, package name and version, OS version and architecture (macOS version and chip, or Windows version), steps, actual and expected results, unloaded rows and full errors or screenshots. Do not include keys, tokens, credentials or private conversations.`, '',
     zh ? '## 许可证' : '## License', '',
     `${full.license}; [LICENSE](LICENSE).`,
   ]

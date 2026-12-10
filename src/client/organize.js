@@ -24,7 +24,7 @@ import { listedSessions, mainViewSessionId, sessionStatusKey, sessionWorkspaceNa
 import { mountModuleStyle } from './style.js'
 
 /** 本功能要的 DSH 服务（并进 main.js 的 INJECT，去重）；名字都在 0.2.2-rc.1 上验证过存在。 */
-const ORGANIZE_INJECT = ['contextMenus', 'layout', 'uiWorkspace']
+const ORGANIZE_INJECT = ['contextMenus', 'layout', 'uiWorkspace', 'shortcuts']
 
 /** 本功能的中文界面文字；键以 `organize.` 开头。有 DSH 叫法的照 DSH 写（搜索会话、
  * 未分组、取消全选、无匹配会话、取消筛选、全选、完成、全部），DSH 没有的
@@ -64,6 +64,7 @@ const ORGANIZE_ZH = {
   'organize.menu.clearLabel': '清除标签',
   'organize.menu.markUnread': '标为未读',
   'organize.menu.unmarkUnread': '取消未读标记',
+  'organize.shortcut.unread': '标为未读或清除未读标记',
   'organize.hover.label': '标签：{name}',
   'organize.hover.unread': '已标为未读',
   'organize.time.yesterday': '昨天',
@@ -106,6 +107,7 @@ const ORGANIZE_EN = {
   'organize.menu.clearLabel': 'Clear label',
   'organize.menu.markUnread': 'Mark as unread',
   'organize.menu.unmarkUnread': 'Clear unread mark',
+  'organize.shortcut.unread': 'Mark as unread or clear unread mark',
   'organize.hover.label': 'Label: {name}',
   'organize.hover.unread': 'Marked as unread',
   'organize.time.yesterday': 'Yesterday',
@@ -461,6 +463,26 @@ export function startOrganizeUnreadWatcher(deps) {
   return () => {
     stop()
     if (pending !== undefined) clearTimer(pending)
+  }
+}
+
+/**
+ * 「当前会话标为未读或清除未读标记」这条快捷键的 resolve：弹窗开着、或者没有主会话时不接；
+ * 接下以后按下时再读一次当前会话和未读状态（已标着就清掉，没标就标上）。
+ * 单独成一个函数：注册处那个对象里同时有 label 和 run 会被 dsh-ui-guard 当成没带图标的菜单项。
+ * @param {object} ctx 客户端上下文。
+ * @param {object} store organize 的数据层。
+ * @returns {(context: object) => {status: string, run?: () => void}} 快捷键的 resolve。
+ */
+function organizeUnreadResolve(ctx, store) {
+  return context => {
+    if (context?.modal != null && context.modal !== 'sidebar') return { status: 'pass' }
+    if (mainViewSessionId(ctx.sessions.list.getSnapshot().byId) === undefined) return { status: 'pass' }
+    return { status: 'handled', run: () => {
+      const id = mainViewSessionId(ctx.sessions.list.getSnapshot().byId)
+      if (id === undefined) return
+      void store.apply({ op: 'setUnread', sessionIds: [id], unread: !store.getSnapshot().state.unread.includes(id) })
+    } }
   }
 }
 
@@ -869,6 +891,19 @@ export function applyOrganize(app) {
     { name: 'main', key: ORGANIZE_PANEL_ID, locale: '@miint-sunny/dsh-workbench' },
     OrganizePage)), '@miint-sunny/dsh-workbench/organize: sessions page'))
   keep(ctx.effect(() => ctx.on('connection/reset', reload), '@miint-sunny/dsh-workbench/organize: refetch on reconnect'))
+  // 当前会话标为未读或清除未读标记（⌥⌘U）。未读是这一行自己的标记，状态和数据层都在这里，所以键也注册在这一行。
+  keep(ctx.effect(() => ctx.shortcuts.register({
+    id: 'dsh-workbench.session.unread',
+    label: () => organizeT('organize.shortcut.unread'),
+    aliases: [],
+    // 官方注册时把全部平台的默认键都查一遍，查不过就抛错，所以只声明桌面端的这两个。
+    defaults: {
+      'desktop:macos': { code: 'KeyU', modifiers: ['primary', 'alt'] },
+      'desktop:windows': { code: 'KeyU', modifiers: ['primary', 'alt'] },
+    },
+    regions: ['page', 'editable'], modals: [],
+    resolve: organizeUnreadResolve(ctx, store),
+  }), '@miint-sunny/dsh-workbench/organize: shortcut'))
   keep(mountOrganizeFocusReload(reload))
   keep(startOrganizeUnreadWatcher({
     getMainId: () => mainViewSessionId(ctx.sessions.list.getSnapshot().byId),

@@ -85,10 +85,12 @@
         "lib/quota-config.js",
         "lib/quota.js",
         "lib/usage-breakdown.js",
+        "lib/model-key.js",
         "lib/usage-config.js",
         "lib/usage-digest.js",
         "lib/usage-holidays.js",
         "lib/usage-overview.js",
+        "lib/usage-prices-generated.js",
         "lib/usage-stats.js",
         "lib/usage-store.js",
         "lib/usage.js"
@@ -102,6 +104,7 @@
         "src/client/usage-copy.js",
         "src/client/usage-style.js",
         "src/client/usage-chart-view.js",
+        "src/client/turn-usage.js",
         "src/client/usage.js"
       ],
       "readme": {
@@ -162,7 +165,7 @@
         "zh": {
           "settings": [
             "检查点默认保留 14 天、每会话最多 2048 MB、非 Git 文件最多 2 MB，首次工具执行前最多等待 5 秒。",
-            "分叉后归档原会话默认关闭。工作树清理默认使用 macOS 废纸篓。"
+            "分叉后归档原会话默认关闭。工作树清理在 macOS 上默认移入用户废纸篓；Windows 必须设置 `trashRoot`，清理将工作树移入该目录并保留分支（Windows 上实际清理还没验过）。"
           ],
           "limitations": [
             "Git 检查点包含未跟踪文件，不包含被忽略文件；非 Git 检查点只记录文件工具改动。仅改变大小写的重命名可能无法恢复。",
@@ -172,7 +175,7 @@
         "en": {
           "settings": [
             "Checkpoints default to 14 days, 2048 MB per session, 2 MB per non-Git file and a maximum 5-second wait before the first tool.",
-            "Archiving the original session after a fork is disabled. Worktree cleanup uses macOS Trash by default."
+            "Archiving the original session after a fork is disabled. Worktree cleanup moves files to the user Trash by default on macOS; Windows requires setting `trashRoot`, moving the worktree into that directory while keeping the branch (actual cleanup on Windows is not yet verified)."
           ],
           "limitations": [
             "Git checkpoints include untracked files but exclude ignored files; non-Git checkpoints track file-tool edits only. Case-only renames may not restore.",
@@ -274,7 +277,8 @@
         "turn-nav",
         "session-header",
         "browser-viewport",
-        "session-title"
+        "session-title",
+        "session-keys"
       ],
       "lib": [
         "lib/attention.js",
@@ -290,6 +294,7 @@
         "lib/session-title.js",
         "lib/session-title-provider.js",
         "lib/session-title-sample.js",
+        "lib/session-keys.js",
         "lib/writable-source.js"
       ],
       "client": [
@@ -306,7 +311,9 @@
         "src/client/session-header.js",
         "src/client/browser-viewport-model.js",
         "src/client/browser-viewport.js",
-        "src/client/session-title.js"
+        "src/client/session-title.js",
+        "src/client/session-keys-model.js",
+        "src/client/session-keys.js"
       ],
       "readme": {
         "zh": {
@@ -405,6 +412,7 @@
         "workspace-folders",
         "workspace-guard",
         "model-settings",
+        "model-switch",
         "opencode-session"
       ],
       "lib": [
@@ -442,7 +450,10 @@
         "lib/workspace-guard-paths.js",
         "lib/workspace-guard-shell.js",
         "lib/workspace-guard.js",
-        "lib/model-settings/capabilities-models-dev.js",
+        "lib/model-key.js",
+        "lib/model-settings/capabilities-generated.js",
+        "lib/model-settings/capabilities-source.js",
+        "lib/model-settings/capabilities-store.js",
         "lib/model-settings/capabilities.js",
         "lib/model-settings/check.js",
         "lib/model-settings/companion.js",
@@ -451,6 +462,7 @@
         "lib/model-settings/index.js",
         "lib/model-settings/key-ref.js",
         "lib/model-settings/opencode-session.js",
+        "lib/model-switch.js",
         "lib/model-settings/routes.js",
         "lib/base-url.js",
         "lib/minimax-m-plan.js"
@@ -471,7 +483,8 @@
         "src/client/workspace-folders.js",
         "lib/model-settings/key-ref.js",
         "lib/model-settings/companion.js",
-        "lib/model-settings/capabilities-models-dev.js",
+        "lib/model-key.js",
+        "lib/model-settings/capabilities-generated.js",
         "lib/model-settings/capabilities.js",
         "lib/base-url.js",
         "lib/minimax-m-plan.js",
@@ -482,12 +495,15 @@
         "src/client/model-settings/discovery.js",
         "src/client/model-settings/catalog.js",
         "src/client/model-settings/status.js",
+        "src/client/model-switch-model.js",
+        "src/client/model-switch.js",
         "src/client/model-settings/copy.js",
         "src/client/model-settings/style.js",
         "src/client/model-settings/store.js",
         "src/client/model-settings/account.js",
         "src/client/model-settings/nav.js",
         "src/client/model-settings/parts.js",
+        "src/client/model-settings/capabilities-update.js",
         "src/client/model-settings/api-key-input.js",
         "src/client/model-settings/retry-policy.js",
         "src/client/model-settings/list.js",
@@ -501,32 +517,36 @@
           "settings": [
             "在「设置」中管理 MCP 可见性、放行规则和工作区信任。MCP 规则可按会话或项目设置，不修改服务器配置。",
             "养鱼和订阅两页的图标由「设置页图标」这一行补上；这两个插件自己提供图标时，使用它们的。",
-            "工作区的文件夹和权限在侧边栏工作区的右键菜单「工作区设置…」中管理；主文件夹可以更换，会话一起迁移（需要退出 DSH，完成后自动重新打开）。",
-            "「模型设置」替换「设置 → 模型」页：提供商、模型和 API 密钥照旧保存在 DSH 的设置和凭据中，这一行不另存。「检查连接」每点一次发一条请求，最多输出 16 个 token，20 秒超时。「OpenCode 会话 ID」这一行可以单独开关。"
+            "工作区的文件夹和权限在侧边栏工作区的右键菜单「工作区设置…」中管理；主文件夹可以更换，会话一起迁移。在 macOS 桌面版中，工作台可通过 AppleScript 请求退出，搬完重新打开 App；Windows 桌面版和交互式终端需手动退出并重开。",
+            "「模型设置」替换「设置 → 模型」页：提供商、模型和默认模型照旧保存在 DSH 的设置中，API 密钥在 DSH 的凭据中；点击「更新能力数据」时按需从 models.dev 与 OpenRouter 现抓并缓存在 `$DSH_HOME/dsh-workbench/model-capabilities.json`（行配置 `capabilitiesTimeoutMs: 20000`、`capabilitiesMaxBytes: 16777216`、`capabilitiesMinModels: 1`；「获取可用模型」预填同样不采纳最大输出 token 数）。「检查连接」每点一次发一条请求，最多输出 16 个 token，20 秒超时。「OpenCode 会话 ID」这一行可以单独开关。",
+            "「切换模型提示」只在「切换模型提示」这一行开着时出现在模型页标题行右边；关掉后在这里重新打开。","「切换模型提示」的门槛是行配置 `minReloadTokens`（默认 20000）：要重新读入的量小于它时不显示。"
           ],
           "limitations": [
-            "放行规则只接受简单 bash 命令，不接受管道、重定向或展开；官方自动审查仍然执行。",
+            "放行规则只接受 macOS 和 Linux 本机 bash 的简单命令，不接受管道、重定向或展开；Windows 上不可用（仍使用普通审批）；官方自动审查仍然执行。",
             "工作区信任需要带工作台预览补丁 v3 的 dsh-better-sidebar 0.32.0。普通安装该依赖不保证支持。信任后的页面可能读取并向外发送获准的本地资源；只信任熟悉的项目。预览框自身导航到 dsh-app: 的隔离范围尚未完整验证。",
             "工作区文件夹和权限只管写入，DSH 不限制读取。撤销可写或移除文件夹之前已经启动的后台作业，在退出前仍可写入原来的文件夹；子文件夹里事先存在的硬链接可以改到主文件夹中的同一文件。",
             "更换文件夹后，撤销会把迁移后会话里新写的内容一起带回原位置；会话记录被改写、工作区登记或工作台数据有改动时不能撤销。会话记录中的旧路径不会更新。",
             "命令超过分析上限或无法核实目标时也会询问。保护 DSH 数据和工作区在外部脚本文件（如 python3 script.py）、变量拼接、二进制、PTC run_code 直接调 fs、持久终端先前已 cd 或分段输入、指向内部目录的硬链接以及启用前已启动的后台进程上拦不住；在「完全权限」和子智能体中会直接阻止执行，但因 DSH 策略不弹窗而无法显示确认卡片。",
-            "「模型设置」的自定义设置只改显示名称、API 地址、API 协议和重试策略，其余字段要直接编辑 profile 的 `cordis.patch.yml`；目录外的模型的协议按模型 ID 推断，推断不对时要手动改。"
+            "「模型设置」的自定义设置只改显示名称、API 地址、API 协议和重试策略，其余字段要直接编辑 profile 的 `cordis.patch.yml`；目录外的模型的协议按模型 ID 推断，推断不对时要手动改。",
+            "「切换模型提示」记住「这一对模型已经压缩过」或「无需压缩」只在本次打开的窗口里有效，刷新后可能再提示一次。"
           ]
         },
         "en": {
           "settings": [
             "Manage MCP visibility, approval rules and workspace trust in Settings. MCP rules can apply per session or project without changing server configuration.",
             "The Settings page icons row adds icons for the dsh-bili-whale and dsh-plugin-subscriptions pages; when those plugins provide their own icons, theirs are used.",
-            "Manage the folders and permissions of a workspace from Workspace settings… in its sidebar menu; the main folder can be changed, and the sessions move along (DSH quits for the move and reopens when it finishes).",
-            "Model settings replaces Settings → Models: providers, models and API keys stay in DSH's settings and credentials, and this row keeps no copy. Check connection sends one request per click, with at most 16 output tokens and a 20-second timeout. The OpenCode session ID row can be switched separately."
+            "Manage the folders and permissions of a workspace from Workspace settings… in its sidebar menu; the main folder can be changed, and the sessions move along. In the macOS desktop app, the workbench can request quit via AppleScript and reopen the App after the move; Windows desktop and interactive terminal runs must be quit and reopened by hand.",
+            "Model settings replaces Settings → Models: providers, models and the default model stay in DSH's settings, and API keys stay in DSH's credentials; clicking Update capability data fetches live data on demand from models.dev and OpenRouter into `$DSH_HOME/dsh-workbench/model-capabilities.json` (row options `capabilitiesTimeoutMs: 20000`, `capabilitiesMaxBytes: 16777216`, `capabilitiesMinModels: 1`; Fetch available models prefill likewise never adopts max output tokens). Check connection sends one request per click, with at most 16 output tokens and a 20-second timeout. The OpenCode session ID row can be switched separately.",
+            "The model switch prompt toggle appears at the right of the model page title row only while the Model switch prompt row is on; turn it back on there.","The model switch prompt threshold is the row option `minReloadTokens` (20000 by default): the drawer is not shown when the amount to re-read is below it."
           ],
           "limitations": [
-            "Approval rules accept simple bash commands only, without pipes, redirections or expansions. Official automatic review still runs.",
+            "Approval rules accept simple local bash commands on macOS and Linux only, without pipes, redirections or expansions; unavailable on Windows (normal approval is used). Official automatic review still runs.",
             "Workspace trust requires dsh-better-sidebar 0.32.0 with workbench preview patch v3; a regular dependency installation does not guarantee support. Trusted pages may read and transmit permitted local assets. Trust only familiar projects. Isolation for preview-frame navigation to dsh-app: has not been fully verified.",
             "Workspace folders and permissions govern writing only; DSH does not restrict reading. Background jobs started before a folder is set back to read-only or removed can still write there until they exit, and a hard link that already exists in a subfolder can change the same file in the main folder.",
             "Undoing a folder change brings content written in the sessions since the move back with them; it is refused once a session log was rewritten or the workspace registry or workbench data changed. Paths written in session logs are not updated.",
             "Commands that exceed inspection limits or have unverified targets can also prompt. Protect DSH data and workspaces cannot detect writes inside external scripts (such as python3 script.py), dynamic path construction, compiled binaries, direct fs calls inside PTC run_code, persistent terminals after an earlier cd or split input, pre-existing hard links into protected directories, or background jobs started before enabling this row; under Full access or in subagents it blocks execution directly because DSH's non-interactive approval policy suppresses confirmation prompts.",
-            "In Model settings, custom settings change only the display name, API address, API protocol and retry policy; edit other fields in the profile `cordis.patch.yml`. The protocol of a model outside the catalog is inferred from its ID; correct it by hand when the inference is wrong."
+            "In Model settings, custom settings change only the display name, API address, API protocol and retry policy; edit other fields in the profile `cordis.patch.yml`. The protocol of a model outside the catalog is inferred from its ID; correct it by hand when the inference is wrong.",
+            "The model switch prompt remembers pairs that were already compacted or cannot be compacted only for the current window; after a reload it may prompt again."
           ]
         }
       }
@@ -586,7 +606,7 @@
         "zh": {
           "settings": [
             "系统通知的四种事件默认开启；前台通知和回复首句预览默认关闭，可排除预设。",
-            "防休眠默认只在接通电源时启用，空闲宽限 `graceMs: 60000`；可通过 `alsoOnBattery` 启用电池供电。项目记忆上限 `maxBytes: 16384`。",
+            "防休眠仅支持 macOS，默认只在接通电源时启用，空闲宽限 `graceMs: 60000`；可通过 `alsoOnBattery` 启用电池供电。项目记忆上限 `maxBytes: 16384`。",
             "工具发现行默认停用，启用后的默认目标为 `standard`。",
             "新会话卡片的「模型提议另开会话时」默认为「询问」，可在插件页改成总是新建会话或总是在当前会话处理。",
             "插件正在忙：一次登记最长保持 `maxTtlMs: 1800000`（30 分钟），任务名和原因的语言跟 DSH 的界面语言，可用 `locale` 固定为 `zh` 或 `en`；记号文件在 `$DSH_HOME/dsh-workbench/busy/`。"
@@ -599,7 +619,7 @@
         "en": {
           "settings": [
             "All four notification events are enabled; foreground notifications and first-sentence previews are disabled. Presets can be excluded.",
-            "Keep awake requires AC power by default, with `graceMs: 60000`; `alsoOnBattery` enables battery operation. Project memory defaults to `maxBytes: 16384`.",
+            "Keep awake is macOS only and requires AC power by default, with `graceMs: 60000`; `alsoOnBattery` enables battery operation. Project memory defaults to `maxBytes: 16384`.",
             "Tool discovery is disabled by default and targets `standard` when enabled.",
             "In New session cards, \"When the model offers a new session\" defaults to Ask; the plugin page can change it to always create a new session or always handle it in this session.",
             "Busy plugins: one registration lasts at most `maxTtlMs: 1800000` (30 minutes). Job names and reasons follow the DSH interface language; `locale` can fix them to `zh` or `en`. Marker files are in `$DSH_HOME/dsh-workbench/busy/`."

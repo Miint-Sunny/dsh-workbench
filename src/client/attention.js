@@ -123,11 +123,11 @@ export function applyAttention(app) {
     View: props => h(AttentionPage, { ...props, store, t, open, next, setFilter: value => { activeFilter = value } }),
   }))
   disposers.push(ctx.effect(() => ctx.shortcuts.register({ id: 'dsh-workbench.attention.next', label: () => t('attention.nextShortcut'), aliases: [],
-    // 官方注册时把全部平台的默认键都查一遍，查不过就抛错。primary+A 不带 Shift 只在 Mac 和 Windows 桌面端放行，
-    // desktop:linux 和网页端都算保留键，所以只声明这两个。
+    // 官方注册时把全部平台的默认键都查一遍，查不过就抛错，所以只声明桌面端的这两个。
+    // 12-08 照 Claude 改成 ⇧⌘J（Windows 上 Ctrl+Shift+J）：原来的 ⌥⌘A 让出来给归档。
     defaults: {
-      'desktop:macos': { code: 'KeyA', modifiers: ['primary', 'alt'] },
-      'desktop:windows': { code: 'KeyA', modifiers: ['primary', 'alt'] },
+      'desktop:macos': { code: 'KeyJ', modifiers: ['primary', 'shift'] },
+      'desktop:windows': { code: 'KeyJ', modifiers: ['primary', 'shift'] },
     }, regions: ['page', 'editable'], modals: [],
     resolve: context => context.modal != null && context.modal !== 'sidebar' ? { status: 'pass' } : { status: 'handled', run: next },
   }), '@miint-sunny/dsh-workbench/attention: shortcut'))

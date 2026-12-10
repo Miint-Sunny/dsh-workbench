@@ -187,21 +187,23 @@ export function pickCheckModel(ids, defaultModel) {
 }
 
 /**
- * 「获取可用模型」的候选写成一行，带上提供商公布的容量和输入类型；目录外的模型再按能力数据（lib/model-settings/capabilities.js）补上缺的容量、输入类型和推理档位。
+ * 「获取可用模型」的候选写成一行，带上提供商公布的上下文窗口和输入类型；目录外的模型再按能力数据（lib/model-settings/capabilities.js）补上缺的容量、输入类型和推理档位。
+ * 候选里的 maxTokens 不采纳（fix#332）：那是模型的最大输出，写进行里会被 DSH 当作每次请求的输出上限；用户要在编辑器里自己填。
  * @param {{ id: string, name?: string, contextWindow?: number, maxTokens?: number, inputModalities?: string[], origin?: string }} candidate 候选；origin 是 discovery.js mergeCandidates 标的来源。
  * @param {'pi-ai' | 'deepseek'} family 适配器家族，决定输入类型写在哪个字段。
+ * @param {string} [endpoint] 提供商的 API 地址：能力数据按这家的写法收窄（capabilities.js 的 knownCapabilities）。
+ * @param {object} [capabilitiesData] 能力数据，省略时用随包的 GENERATED_CAPABILITIES。
  * @returns {Record<string, unknown>} 模型行。
  */
-export function adoptCandidate(candidate, family) {
+export function adoptCandidate(candidate, family, endpoint, capabilitiesData) {
   const row = {
     id: candidate.id,
     ...candidate.name === undefined ? {} : { name: candidate.name },
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
-    ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
     ...candidate.inputModalities === undefined ? {} : { [inputField(family)]: [...candidate.inputModalities] },
   }
   // 只有提供商公布、安装包目录里没有的模型（自定义地址的也是）按能力数据补上缺的字段（feat#290）；目录里的模型照目录。
-  return candidate.origin === 'provider' || candidate.origin === 'endpoint' ? withKnownCapabilities(row, family, inputField(family)) : row
+  return candidate.origin === 'provider' || candidate.origin === 'endpoint' ? withKnownCapabilities(row, family, inputField(family), endpoint, capabilitiesData) : row
 }
 
 /**
@@ -252,15 +254,17 @@ export function defaultModelPickerTab(entries) {
 }
 
 /**
- * 把选择器里的行加进目录：只加还没加过、提供商公布了的，接在现有行后面，带上提供商公布的容量和输入类型；已有的行不动。
+ * 把选择器里的行加进目录：只加还没加过、提供商公布了的，接在现有行后面，带上提供商公布的上下文窗口和输入类型（不带最大输出，见 adoptCandidate）；已有的行不动。
  * @param {readonly Record<string, unknown>[]} rows 目录里现在的行。
  * @param {readonly { added: boolean, candidate?: object }[]} entries 要加的行。
  * @param {'pi-ai' | 'deepseek'} family 适配器家族。
+ * @param {string} [endpoint] 提供商的 API 地址，见 adoptCandidate。
+ * @param {object} [capabilitiesData] 能力数据，省略时用随包的 GENERATED_CAPABILITIES。
  * @returns {Record<string, unknown>[]} 新的行；没有要加的就是原来的数组。
  */
-export function addPickedModels(rows, entries, family) {
+export function addPickedModels(rows, entries, family, endpoint, capabilitiesData) {
   const fresh = entries.filter(entry => !entry.added && entry.candidate !== undefined)
-  return fresh.length === 0 ? rows : [...rows, ...fresh.map(entry => adoptCandidate(entry.candidate, family))]
+  return fresh.length === 0 ? rows : [...rows, ...fresh.map(entry => adoptCandidate(entry.candidate, family, endpoint, capabilitiesData))]
 }
 
 /**

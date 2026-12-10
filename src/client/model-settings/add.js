@@ -229,7 +229,8 @@ function CustomStep({ app, snapshot, initialName, preset, go }) {
         }),
         presetKeyNote, presetKeyLink),
     h(ModelsEditor, {
-      app, family: 'pi-ai', rows: models, inherited: false, showSource: false, onChange: setModels, reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, disabled: locked,
+      app, family: 'pi-ai', rows: models, inherited: false, showSource: false, onChange: setModels, reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, disabled: locked, endpoint: url,
+      capabilities: snapshot.capabilities,
       discover: endpointDiscover(app, 'llm-pi-ai', { baseURL: url, ...!showKey || keyValue.length === 0 ? {} : { apiKey: keyValue } },
         protocolMode === 'manual' ? [protocol] : protocolProbeOrder(url, protocols), api => { if (protocolMode === 'auto') setDetected(api) }),
       // 没填地址时说明要先填；Gemini API 缺密钥时密钥框下已经说了，这里只禁用不再重复。

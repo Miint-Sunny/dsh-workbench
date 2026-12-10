@@ -211,7 +211,14 @@ test('宿主端接口：四个路由都注册；凭据按 credentials.resolve(re
   const credentials = { resolve: async (ref) => { resolved.push(ref); return ref === 'GOOGLE_API_KEY' ? { value: KEY, source: 'file' } : undefined } }
   const { routes, ctx } = fakeContext({ llm, settings, credentials })
   registerRoutes(ctx, {})
-  assert.deepEqual([...routes.keys()].sort(), ['/api/dsh-workbench.model-settings.catalog-protocols', '/api/dsh-workbench.model-settings.check', '/api/dsh-workbench.model-settings.default-model', '/api/dsh-workbench.model-settings.discover'])
+  assert.deepEqual([...routes.keys()].sort(), [
+    '/api/dsh-workbench.model-capabilities',
+    '/api/dsh-workbench.model-capabilities/refresh',
+    '/api/dsh-workbench.model-settings.catalog-protocols',
+    '/api/dsh-workbench.model-settings.check',
+    '/api/dsh-workbench.model-settings.default-model',
+    '/api/dsh-workbench.model-settings.discover',
+  ])
   const answer = await (await post(routes.get('/api/dsh-workbench.model-settings.discover'), { provider: 'google' })).json()
   assert.equal(answer.ok, true)
   assert.deepEqual(resolved, ['GOOGLE_API_KEY'])

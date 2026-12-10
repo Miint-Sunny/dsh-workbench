@@ -177,11 +177,13 @@ function ModelPicker({ app, picker, setPicker, rows, disabled, onAdd, onAddAll, 
  *   isDefault 判断一行是不是默认模型（缺省按 defaultModel 比模型 ID；目录外的模型要连条目一起比）；defaultPendingFor 给出这一行暂时不能设为默认的文案键。
  *   reasoningOf 按行给出能用的推理档位 { levels, levelsOnly }（目录外的模型各行协议不同）；不给时所有行共用 reasoningLevels、levelsOnly。
  *   newRow 给出「添加模型」新加的那一行（目录外的模型要带上协议）；不给时是模型 ID 为空的一行。
+ *   endpoint 是提供商的 API 地址，「获取可用模型」加进来的行按这家的写法收窄能力数据（models.js 的 adoptCandidate）。
+ *   capabilities 是页面打开时读到的能力数据（接口给的最新一份）；不给时用随包的那一份。
  */
 function ModelsEditor(props) {
   const { app, family, rows, inherited, overridePending = false, onChange, onReset, reasoningLevels = [], levelsOnly = false, reasoningOf, inputDefaults, reasoningIds, defaultModel,
     discover, discoverBlocked, catalogIds, savedIds, onSetDefault, isDefault: isDefaultOf, defaultPendingFor, disabled, title = true, showSource = true,
-    heading, headingMeta, hideAdd = false, newRow, protocolOptions, protocolBlocked, extraRows = [], onAddCompanion, onRemoveExtra } = props
+    heading, headingMeta, hideAdd = false, newRow, protocolOptions, protocolBlocked, extraRows = [], onAddCompanion, onRemoveExtra, endpoint, capabilities } = props
   const [expanded, setExpanded] = useState(() => new Set())
   const [buffers, setBuffers] = useState(() => new Map())
   const [picker, setPicker] = useState(undefined)
@@ -269,7 +271,7 @@ function ModelsEditor(props) {
     const companions = usable.filter(entry => entry.candidate?.companionApi !== undefined)
     if (companions.length > 0) onAddCompanion?.(companions)
     const own = usable.filter(entry => entry.candidate?.companionApi === undefined)
-    if (own.length > 0) emit(addPickedModels(rows, own, family))
+    if (own.length > 0) emit(addPickedModels(rows, own, family, endpoint, capabilities))
   }
   const removeById = (id) => {
     const index = rows.findIndex(row => row.id === id)

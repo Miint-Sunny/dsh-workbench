@@ -11,6 +11,7 @@ import { usageRangeSummary } from './usage-charts.js'
 import { USAGE_CSS } from './usage-style.js'
 import { USAGE_PALETTE_SLOT } from './features.js'
 import { mountModuleStyle } from './style.js'
+import { applyTurnUsage } from './turn-usage.js'
 
 /** 本功能要用的 DSH 服务：打开会话和页面，看会话什么时候结束。 */
 export const USAGE_INJECT = ['uiWorkspace', 'uiSession', 'layout']
@@ -1022,7 +1023,7 @@ export function applyUsage(app) {
   usageCtx = ctx
   usageStore = app.store
   usageT = app.t
-  const disposers = [mountModuleStyle('dsh-workbench-usage', USAGE_CSS)]
+  const disposers = [mountModuleStyle('dsh-workbench-usage', USAGE_CSS), applyTurnUsage(app)]
   disposers.push(ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action',
     id: USAGE_CARD_ID,

@@ -276,12 +276,13 @@ test('数据层：写失败带回 code 或 message，状态不动', async () => 
  */
 function fakeCtx() {
   const log = {
-    menuActions: [], slotNames: [], slotDefs: [], events: [], disposers: 0, locale: { subscribe: () => () => {} },
+    menuActions: [], slotNames: [], slotDefs: [], events: [], shortcuts: [], disposers: 0, locale: { subscribe: () => () => {} },
   }
   const ctx = {
     effect(fn) { const dispose = fn(); return () => { log.disposers += 1; dispose() } },
     on(event, listener) { log.events.push({ event, listener }); return () => {} },
     contextMenus: { register(def) { log.menuActions.push(def); return () => { log.menuActions.pop() } } },
+    shortcuts: { register(def) { log.shortcuts.push(def); return () => { log.shortcuts.pop() } } },
     slots: {
       inject(name, factory) {
         log.slotNames.push(name)
@@ -346,12 +347,20 @@ test('applyOrganize：注册菜单、图标、行首、悬停、面板和页面�
     const main = log.slotDefs.filter(def => def.name === 'main')
     assert.equal(main.length, 1)
     assert.equal(main[0].key, 'dsh-workbench-organize')
+    // 当前会话标为未读或清除未读标记的快捷键：⌥⌘U（Windows Ctrl+Alt+U），没有主会话时不接。
+    assert.deepEqual(log.shortcuts.map(item => item.id), ['dsh-workbench.session.unread'])
+    assert.deepEqual(log.shortcuts[0].defaults, {
+      'desktop:macos': { code: 'KeyU', modifiers: ['primary', 'alt'] },
+      'desktop:windows': { code: 'KeyU', modifiers: ['primary', 'alt'] },
+    })
+    assert.deepEqual(log.shortcuts[0].resolve({}), { status: 'pass' })
+    assert.deepEqual(log.shortcuts[0].resolve({ modal: 'dialog' }), { status: 'pass' })
     // 连接重置时重读数据。
     assert.deepEqual(log.events.map(item => item.event), ['connection/reset'])
   } finally {
     dispose()
   }
   assert.equal(log.menuActions.length, 0)
-  // 七个 effect 的撤销（菜单、图标、行首、悬停、面板、页面、连接重置）加看守的订阅。
-  assert.equal(log.disposers, 8)
+  // 八个 effect 的撤销（菜单、图标、行首、悬停、面板、页面、连接重置、快捷键）加看守的订阅。
+  assert.equal(log.disposers, 9)
 })

@@ -1,0 +1,9 @@
+{
+  "meta": {
+    "title": "Model switch prompt",
+    "description": "When you switch models mid-session, a drawer slides out above the input box explaining that the next message reloads the whole conversation; compact first or switch back to the previous model. Changing only the reasoning effort shows nothing. After “Don’t show again”, turn it back on from the Workbench model page."
+  },
+  "modelSwitch.body": "{model} has no cache for this conversation and must re-read the earlier ~{N} tokens, which raises the usage of the first message after switching. Compacting reduces that usage.",
+  "modelSwitch.bodyBare": "{model} has no cache for this conversation and must re-read all earlier content, which raises the usage of the first message after switching. Compacting reduces that usage.",
+  "modelSwitch.compactableTooShort": "The compactable part of the conversation is shorter than compaction needs, so there is no need to compact."
+}

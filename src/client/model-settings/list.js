@@ -313,6 +313,8 @@ function ListPage({ app, snapshot, go, saved, notice }) {
   const [active, setActive] = useState(-1)
   const [focused, setFocused] = useState(false)
   const [announced, setAnnounced] = useState('')
+  // 「更新能力数据」确认后的提示，写在标题行下面，和「已保存」同一位置。
+  const [capNotice, setCapNotice] = useState(undefined)
   const listRef = useRef(null)
   useEffect(() => {
     if (listRef.current !== null) listRef.current.scrollTop = 0
@@ -327,7 +329,20 @@ function ListPage({ app, snapshot, go, saved, notice }) {
     setActive(-1)
     setAnnounced('')
   }
-  const title = h('h2', { className: 'dms-title' }, app.t('title'))
+  // 标题行右边放「切换模型时提示」开关（src/client/model-switch.js 的 ModelSwitchToggle）；只有那一行开着时才显示。
+  const title = h('div', { className: 'dms-head' },
+    h('h2', { className: 'dms-title' }, app.t('title')),
+    h('span', { className: 'dms-head-side' },
+      // 入口 A：一次列出所有提供商要改的行，确认后直接写入。只读的部署、没有可写的提供商时不放。
+      snapshot.status === 'ready' && snapshot.writable && capableRows(snapshot).length > 0
+        ? h(CapabilitiesUpdate, {
+          app,
+          targets: data => listCapabilityTargets(app, snapshot, data),
+          onApply: plan => applyListCapabilityPlan(app, plan),
+          onDone: result => setCapNotice(listCapabilityNotice(app, result)),
+        })
+        : null,
+      h(ModelSwitchToggle, { app })))
   if (snapshot.status === 'error') {
     return h(Fragment, null, title,
       h('p', { className: 'dms-note dms-err', role: 'alert' }, app.t('loadFailed', { message: snapshot.error ?? '' })),
@@ -382,6 +397,7 @@ function ListPage({ app, snapshot, go, saved, notice }) {
     title,
     snapshot.writable ? null : h('p', { className: 'dms-note dms-warn' }, app.t('readOnly')),
     savedRow === undefined ? null : h('p', { className: 'dms-note dms-ok', role: 'status', 'aria-live': 'polite' }, app.t('saved', { provider: metaOf(savedRow).name })),
+    capNotice === undefined ? null : h('p', { className: `dms-note ${capNotice.ok ? 'dms-ok' : 'dms-err'}`, role: capNotice.ok ? 'status' : 'alert', 'aria-live': 'polite' }, capNotice.text),
     notice === undefined ? null : h('p', { className: 'dms-note dms-err', role: 'alert' }, notice),
     h('div', { className: 'dms-searchbox' },
       h(ui.IconSearchOutlineRegular, { size: 16, className: 'dms-search-ico' }),

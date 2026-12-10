@@ -8,7 +8,7 @@
 function createModelsStore(ctx) {
   const schema = ctx.settingsSchema
   const describe = ctx.configForms.describe()
-  let state = { status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(), catalog: undefined, checks: new Map() }
+  let state = { status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(), catalog: undefined, checks: new Map(), capabilities: undefined }
   const listeners = new Set()
   const publish = (patch) => {
     state = { ...state, ...patch }
@@ -107,7 +107,24 @@ function createModelsStore(ctx) {
       return typeof answer === 'object' && answer !== null ? answer : { ok: false, reason: 'other', message: `HTTP ${response.status}` }
     } catch (error) { return { ok: false, reason: 'other', message: message(error) } }
   }
+  /**
+   * 能力数据的两个接口（feat#301）：GET 读当前生效的数据，永远不联网；POST 现抓一次（models.dev 和 OpenRouter）。
+   * 失败时带上原因（上游原话或 HTTP 状态码），不抛错；现抓失败不会动原来的缓存。
+   * @param {string} path 接口地址。
+   * @param {'GET' | 'POST'} method 请求方法。
+   * @returns {Promise<{ ok: true, data: object } | { ok: false, message: string }>} 能力数据或失败原因。
+   */
+  const capabilitiesCall = async (path, method) => {
+    try {
+      const response = await fetch(path, { method, credentials: 'same-origin', ...method === 'GET' ? {} : { headers: { 'content-type': 'application/json' }, body: '{}' } })
+      const answer = await response.json().catch(() => undefined)
+      if (response.ok && typeof answer === 'object' && answer !== null) return { ok: true, data: answer }
+      return { ok: false, message: typeof answer?.error === 'string' && answer.error.length > 0 ? answer.error : `HTTP ${response.status}` }
+    } catch (error) { return { ok: false, message: message(error) } }
+  }
   const operations = {
+    capabilities: () => capabilitiesCall('api/dsh-workbench.model-capabilities', 'GET'),
+    refreshCapabilities: () => capabilitiesCall('api/dsh-workbench.model-capabilities/refresh', 'POST'),
     async describeCredentials(refs) {
       if (refs.length === 0) return { ok: true, value: {} }
       try {
@@ -160,6 +177,14 @@ function createModelsStore(ctx) {
       return () => { listeners.delete(listener) }
     },
     load,
+    /** 页面打开时读一次当前生效的能力数据（不联网）：「获取可用模型」新加的行按它预填。读不到时快照里没有，照随包的那一份。 */
+    async loadCapabilities() {
+      const answer = await operations.capabilities()
+      if (answer.ok) publish({ capabilities: answer.data })
+      return answer
+    },
+    /** 现抓成功后换成新数据。 */
+    setCapabilities(capabilities) { publish({ capabilities }) },
     /** 这次打开设置后再刷新时才读；还没打开过的页面不因为后台变动去读。 */
     refreshIfLoaded() {
       if (state.status !== 'idle') void load()

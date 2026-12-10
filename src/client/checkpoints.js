@@ -1581,8 +1581,8 @@ function CheckpointsConfigEntry(props) {
 
 /** 本功能自己的样式（style.js 是共用文件，不往里加）。悬停只改底色，不让别的元素出现。 */
 const CHECKPOINTS_CSS = `
-.dwb-cp-act{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:6px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.dwb-cp-act svg{width:17px;height:17px}
+.dwb-cp-act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.dwb-cp-act svg{width:calc(17px + var(--dsh-content-font-delta, 0px));height:calc(17px + var(--dsh-content-font-delta, 0px))}
 .dwb-cp-act:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .dwb-cp-act[aria-disabled=true]{cursor:default;opacity:.4}
 .dwb-cp-act[aria-disabled=true]:hover{background:transparent;color:var(--dsw-alias-label-tertiary)}

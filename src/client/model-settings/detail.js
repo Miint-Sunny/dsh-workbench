@@ -3,13 +3,13 @@
 /** 页头只显示这几种状态：密钥状态、检查结果在页面下面各自的位置显示。 */
 const HEADER_STATUS = new Set(['statusSignedIn', 'statusCatalogError', 'statusUnknown', 'statusNotRunning', 'statusNotRunningWhy'])
 
-function DetailHeader({ app, snapshot, row, go, saved, notice }) {
+function DetailHeader({ app, snapshot, row, go, saved, notice, action }) {
   const meta = metaOf(row)
   const status = statusOf(app, snapshot, row)
   const headerStatus = HEADER_STATUS.has(status.key) ? status : undefined
   return h(Fragment, null,
     h(Crumb, { label: app.t('back'), onClick: () => go({ page: 'list' }) }),
-    h(HeadRow, { meta, name: meta.name, tags: [meta.tag, row.entry.declared === true ? app.t('customTag') : undefined].filter(Boolean), domain: meta.domain },
+    h(HeadRow, { meta, name: meta.name, tags: [meta.tag, row.entry.declared === true ? app.t('customTag') : undefined].filter(Boolean), domain: meta.domain, side: action },
       headerStatus === undefined ? null : h(State, { status: headerStatus })),
     snapshot.writable ? null : h('p', { className: 'dms-note dms-warn' }, app.t('readOnly')),
     saved ? h('p', { className: 'dms-note dms-ok', role: 'status', 'aria-live': 'polite' }, app.t('saved', { provider: meta.name })) : null,
@@ -99,6 +99,7 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
   const [companionUrlChoice, setCompanionUrlChoice] = useState({})
   const fallback = schema.getPath(namespace.value, path) ?? {}
   const inheritedProfile = schema.getPath(namespace.base, path) ?? {}
+  const urlNow = (draft.baseURL ?? fallback.baseURL ?? row.entry.defaultBaseURL ?? '').trim()
   // 别处改了这份设置、这一页又没有未保存的修改时，直接换成最新的值。
   useEffect(() => {
     if (dirty || namespace.revision === base.revision) return
@@ -135,7 +136,7 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
     return () => { live = false }
   }, [provider])
   const ownModels = Array.isArray(draft.models) ? modelDrafts(draft.models) : undefined
-  const rowsNow = ownModels ?? (family === 'deepseek' || declared ? modelDrafts(fallback.models) : (inherited ?? []).map(candidate => adoptCandidate(candidate, family)))
+  const rowsNow = ownModels ?? (family === 'deepseek' || declared ? modelDrafts(fallback.models) : (inherited ?? []).map(candidate => adoptCandidate(candidate, family, urlNow, snapshot.capabilities)))
   const inputDefaults = useMemo(() => new Map((inherited ?? []).map(candidate => [candidate.id, candidate.inputModalities])), [inherited])
   const catalogIds = useMemo(() => (family === 'pi-ai' && !declared && inherited !== undefined ? new Set(inherited.map(candidate => candidate.id)) : undefined), [inherited])
   const group = snapshot.catalog?.groups.find(candidate => candidate.id === provider)
@@ -230,7 +231,6 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
   const [customizedOpen, setCustomizedOpen] = useState(false)
   const [protocolMode, setProtocolMode] = useState('auto')
   const baseUrlShown = draft.baseURL ?? ''
-  const urlNow = (draft.baseURL ?? fallback.baseURL ?? row.entry.defaultBaseURL ?? '').trim()
   const urlInvalid = baseUrlShown.trim().length > 0 && !isHttpUrl(baseUrlShown.trim())
   const preview = declared && protocol !== undefined ? requestUrlPreview(urlNow, protocol) : undefined
   const retryNode = useMemo(() => schema.nodeAtPath(rootSchema, [...path, 'retryPolicy']), [rootSchema])
@@ -410,6 +410,8 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
         setSaveState({ error: removing ? app.t('keyRemoveApplied') : saveFailedText(written.message) })
         return
       }
+      // 写进去了：页头那条「保存后写入」的提示不再属实。没写成功时草稿还带着这些改动，提示留着。
+      setNotice(undefined)
       if (keyTarget !== effectiveKeyRef) setCommittedKeyRef(keyTarget)
       const original = userOf(written.view)
       setBase({ original, revision: written.view.revision })
@@ -439,6 +441,8 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
     await app.store.load()
   }
   const reload = async () => {
+    // 这一页的草稿换成了刚读到的值：说明草稿改动的提示不再属实。
+    setNotice(undefined)
     await app.store.load()
     const fresh = app.store.getSnapshot().namespaces.get(namespace.ns) ?? namespace
     const original = userOf(fresh)
@@ -453,6 +457,8 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
     setSaveState({ busy: false })
   }
   const cancel = () => {
+    // 草稿丢了：页头那条说明草稿改动的提示也不再属实。
+    setNotice(undefined)
     // 凭据已经清掉、配置没写完时「取消」只丢下这一页的修改；凭据回不来，所以重新读一次让密钥框显示真实状态。
     if (typeof keyDraft === 'object' && keyDraft?.removed === true) void app.store.load()
     setDraft(structuredClone(base.original ?? {}))
@@ -508,8 +514,34 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
   const keyError = keyFailure !== undefined ? app.t(keyFailure) : keyTaken ?? (replaceChoice === undefined ? clearBlocked : undefined)
   const shownHint = keyError !== undefined ? { text: keyError, tone: keyFailure !== undefined || keyTaken !== undefined ? 'err' : 'hint' }
     : geminiKeyMissing ? { text: app.t('protocolNeedsKey'), tone: 'hint' } : replaceChoice !== undefined ? undefined : keyHint
+  // ---- 更新能力数据（入口 B）：只列这一家要改的行；确认后只改本页草稿，由底栏「保存」写入 ----
+  // 目录外的模型（伴随条目）也是这一家的模型，单独一组；推理档位按各行自己的协议收窄。
+  const capabilityTargets = () => ({
+    list: [
+      { provider, name: meta.name, meta, tags: [meta.tag, declared ? app.t('customTag') : undefined].filter(Boolean), rows: rowsNow, endpoint: urlNow, family, levelsFor: ownReasoning, own: true },
+      ...companionDraft.length === 0 ? [] : [{
+        provider: `${provider}--outside`, name: app.t('companionModels'), meta, tags: [], rows: companionDraft, endpoint: urlNow, family: 'pi-ai', levelsFor: companionReasoning,
+      }],
+    ],
+    unreadable: [],
+  })
+  const applyCapabilityPlan = (plan) => {
+    for (const group of plan.groups) {
+      if (group.changes.length === 0) continue
+      const next = applyCapabilityChanges(group.target.rows, group.changes)
+      if (group.target.own === true) setDraft(current => ({ ...current, models: next }))
+      else setCompanionDraft(next)
+    }
+    return { models: plan.models, changes: plan.changes }
+  }
+  // 还在读安装包目录时（这一家的模型行还没到）入口先不亮，免得列出空的清单。
+  const capabilityAction = readOnly ? null : h(CapabilitiesUpdate, {
+    app, targets: capabilityTargets, onApply: applyCapabilityPlan,
+    onDone: result => setNotice({ ok: true, text: app.t('capDoneDraft', result) }),
+    disabled: busy || (family === 'pi-ai' && !declared && inherited === undefined),
+  })
   return h(Fragment, null,
-    h(DetailHeader, { app, snapshot, row, go, saved: savedHere && !dirty, notice }),
+    h(DetailHeader, { app, snapshot, row, go, saved: savedHere && !dirty, notice, action: capabilityAction }),
     row.entry.error === undefined || row.entry.active === false ? null : h('p', { className: 'dms-note dms-err', role: 'alert' }, row.entry.error),
     showKey ? h('div', { className: 'dms-field' },
       h(ApiKeyInput, {
@@ -534,7 +566,8 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
       disabled: readOnly || busy,
       onChange: models => setDraft(current => ({ ...current, models })),
       onReset: declared ? undefined : () => setDraft((current) => { const next = { ...current }; delete next.models; return next }),
-      reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, reasoningOf: catalogIds === undefined ? undefined : ownReasoning, inputDefaults, reasoningIds, defaultModel, catalogIds, savedIds,
+      reasoningLevels: reasoning.levels, levelsOnly: reasoning.levelsOnly, reasoningOf: catalogIds === undefined ? undefined : ownReasoning, inputDefaults, reasoningIds, defaultModel, catalogIds, savedIds, endpoint: urlNow,
+      capabilities: snapshot.capabilities,
       onSetDefault: readOnly ? undefined : (model) => { void setDefault(model) },
       discover, discoverBlocked,
       // 协议混合的提供商：手动添加的模型放到下面的「目录外的模型」里，这里只留「获取可用模型」。
@@ -542,13 +575,13 @@ function ProviderDetail({ app, snapshot, row, namespace, go, saved }) {
       extraRows: companionDraft,
       onAddCompanion: entries => setCompanionDraft(current => [...current, ...entries
         .filter(entry => !current.some(model => model.id === entry.id))
-        .map(entry => ({ ...adoptCandidate(entry.candidate, 'pi-ai'), __api: entry.candidate.companionApi }))]),
+        .map(entry => ({ ...adoptCandidate(entry.candidate, 'pi-ai', urlNow, snapshot.capabilities), __api: entry.candidate.companionApi }))]),
       onRemoveExtra: id => setCompanionDraft(current => current.filter(model => model.id !== id)),
     }),
     strayFailure === undefined ? null : h('p', { className: 'dms-note dms-err', role: 'alert' }, strayFailure),
     // 协议混合的提供商：没有目录外的模型时也列出这一块，「添加模型」在这里。
     companionDraft.length === 0 && !mixedCatalog ? null : h(ModelsEditor, {
-      app, family: 'pi-ai', rows: companionDraft, inherited: false, showSource: false, disabled: readOnly || busy,
+      app, family: 'pi-ai', rows: companionDraft, inherited: false, showSource: false, disabled: readOnly || busy, endpoint: urlNow, capabilities: snapshot.capabilities,
       hideAdd: !mixedCatalog || newCompanionApi === undefined,
       newRow: newCompanionApi === undefined ? undefined : () => ({ id: '', __api: newCompanionApi }),
       heading: app.t('companionModels'),
